@@ -1,0 +1,330 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: [AWS::LanguageExtensions, AWS::Serverless-2016-10-31]
+Description: CSMind agents, research workflow, digest and user identity
+Parameters:
+  KnowledgeStack: {Type: String, Default: csmind-knowledge}
+  ModelId:
+    Type: String
+    Default: apac.amazon.nova-lite-v1:0
+    Description: Bedrock inference profile ARN, inference profile ID, or foundation model ID supporting Agents and Converse
+  SupervisorModelArn: {Type: String, Default: '', Description: Optional inference profile ARN for the supervisor role}
+  SubagentModelArn: {Type: String, Default: '', Description: Optional inference profile ARN for the subagent role}
+  EvaluatorModelArn: {Type: String, Default: '', Description: Optional inference profile ARN for the evaluator role}
+  Sender: {Type: String}
+  Recipient: {Type: String}
+  DigestTopic: {Type: String, Default: efficient transformers}
+  DigestState: {Type: String, AllowedValues: [ENABLED, DISABLED], Default: DISABLED}
+Conditions:
+  HasSupervisorModel: !Not [!Equals [!Ref SupervisorModelArn, '']]
+  HasSubagentModel: !Not [!Equals [!Ref SubagentModelArn, '']]
+  HasEvaluatorModel: !Not [!Equals [!Ref EvaluatorModelArn, '']]
+  ModelIsArn: !Equals [!Select [0, !Split [':', !Ref ModelId]], arn]
+Globals:
+  Function:
+    CodeUri: .build/lambda.zip
+    Runtime: python3.12
+    Timeout: 180
+    MemorySize: 512
+Resources:
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+  Tables:
+    Type: AWS::CloudFormation::Stack
+    Properties: {TemplateURL: infrastructure/tables.json}
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+  PoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH, ALLOW_USER_PASSWORD_AUTH]
+  Ingest:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.workflow.ingest
+      Timeout: 420
+      Environment:
+        Variables:
+          S3_PAPERS_BUCKET: {Fn::ImportValue: !Sub '${KnowledgeStack}-Bucket'}
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          DYNAMO_PAPERS_TABLE: !GetAtt Tables.Outputs.PapersName
+          DYNAMO_SESSIONS_TABLE: !GetAtt Tables.Outputs.SessionsName
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: 's3:PutObject', Resource: [!Sub ['arn:${AWS::Partition}:s3:::${Name}/corpus/*', {Name: {Fn::ImportValue: !Sub '${KnowledgeStack}-Bucket'}}], !Sub '${ReportsBucket.Arn}/runs/*']}
+            - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: [!GetAtt Tables.Outputs.PapersArn, !GetAtt Tables.Outputs.SessionsArn]}
+  Sync:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.workflow.sync
+      Environment:
+        Variables:
+          BEDROCK_KB_ID: {Fn::ImportValue: !Sub '${KnowledgeStack}-Knowledge'}
+          DATA_SOURCE_ID: {Fn::ImportValue: !Sub '${KnowledgeStack}-Source'}
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: ['bedrock:GetIngestionJob', 'bedrock:StartIngestionJob'], Resource: !Sub ['arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${Id}', {Id: {Fn::ImportValue: !Sub '${KnowledgeStack}-Knowledge'}}]}
+  Generate:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.workflow.generate
+      Timeout: 360
+      Environment:
+        Variables:
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          BEDROCK_SUPERVISOR_AGENT_ID: !GetAtt Supervisor.AgentId
+          BEDROCK_SUPERVISOR_AGENT_ALIAS_ID: !GetAtt SupervisorAlias.AgentAliasId
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: 'bedrock:InvokeAgent', Resource: !GetAtt SupervisorAlias.AgentAliasArn}
+            - {Effect: Allow, Action: ['s3:GetObject', 's3:PutObject'], Resource: !Sub '${ReportsBucket.Arn}/runs/*'}
+  Evaluate:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.workflow.evaluate
+      Environment:
+        Variables:
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          BEDROCK_KB_ID: {Fn::ImportValue: !Sub '${KnowledgeStack}-Knowledge'}
+          EVALUATOR_MODEL_ID: !If [HasEvaluatorModel, !Ref EvaluatorModelArn, !Ref ModelId]
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: 's3:GetObject', Resource: [!Sub '${ReportsBucket.Arn}/runs/*', !Sub '${ReportsBucket.Arn}/citations/*']}
+            - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt ReportsBucket.Arn}
+            - Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/*'
+                - !If
+                  - HasEvaluatorModel
+                  - !Ref EvaluatorModelArn
+                  - !If [ModelIsArn, !Ref ModelId, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}']
+            - {Effect: Allow, Action: 'bedrock:Retrieve', Resource: !Sub ['arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${Id}', {Id: {Fn::ImportValue: !Sub '${KnowledgeStack}-Knowledge'}}]}
+  Notify:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.workflow.notify
+      Environment:
+        Variables:
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          DYNAMO_REPORTS_TABLE: !GetAtt Tables.Outputs.ReportsName
+          SES_SENDER_EMAIL: !Ref Sender
+          DIGEST_RECIPIENT: !Ref Recipient
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub '${ReportsBucket.Arn}/runs/*'}
+            - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: !GetAtt Tables.Outputs.ReportsArn}
+            - {Effect: Allow, Action: 'ses:SendEmail', Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${Sender}'}
+  LiveSearch:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.actions.handler
+      Environment:
+        Variables: {S3_REPORTS_BUCKET: !Ref ReportsBucket}
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: 's3:PutObject', Resource: !Sub '${ReportsBucket.Arn}/citations/*'}
+  SaveDraft:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.actions.handler
+      Environment:
+        Variables:
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          DYNAMO_REPORTS_TABLE: !GetAtt Tables.Outputs.ReportsName
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: 's3:PutObject', Resource: !Sub '${ReportsBucket.Arn}/drafts/*'}
+            - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: !GetAtt Tables.Outputs.ReportsArn}
+  AgentRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: bedrock.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition: {StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}}
+      Policies:
+        - PolicyName: Collaborate
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/*'
+                  - !If
+                    - HasSubagentModel
+                    - !Ref SubagentModelArn
+                    - !If [ModelIsArn, !Ref ModelId, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}']
+              - {Effect: Allow, Action: 'bedrock:Retrieve', Resource: !Sub ['arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${Id}', {Id: {Fn::ImportValue: !Sub '${KnowledgeStack}-Knowledge'}}]}
+  SupervisorRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: bedrock.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition: {StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}}
+      Policies:
+        - PolicyName: Collaborate
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/*'
+                  - !If
+                    - HasSupervisorModel
+                    - !Ref SupervisorModelArn
+                    - !If [ModelIsArn, !Ref ModelId, !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${ModelId}']
+              - {Effect: Allow, Action: ['bedrock:GetAgentAlias', 'bedrock:InvokeAgent'], Resource: [!GetAtt RagAlias.AgentAliasArn, !GetAtt WebSearchAlias.AgentAliasArn, !GetAtt CSActionsAlias.AgentAliasArn]}
+  Rag:
+    Type: AWS::Bedrock::Agent
+    Properties:
+      AgentName: !Sub '${AWS::StackName}-Rag'
+      FoundationModel: !If [HasSubagentModel, !Ref SubagentModelArn, !Ref ModelId]
+      AgentResourceRoleArn: !GetAtt AgentRole.Arn
+      AutoPrepare: true
+      Instruction: Consult the attached knowledge base for research passages. Cite original paper URLs and distinguish abstracts from full text.
+      KnowledgeBases:
+        - KnowledgeBaseId: {Fn::ImportValue: !Sub '${KnowledgeStack}-Knowledge'}
+          Description: CS paper abstracts and linked code metadata with source URLs.
+          KnowledgeBaseState: ENABLED
+  RagAlias:
+    Type: AWS::Bedrock::AgentAlias
+    Properties: {AgentId: !GetAtt Rag.AgentId, AgentAliasName: release}
+  WebSearch:
+    Type: AWS::Bedrock::Agent
+    Properties:
+      AgentName: !Sub '${AWS::StackName}-WebSearch'
+      FoundationModel: !If [HasSubagentModel, !Ref SubagentModelArn, !Ref ModelId]
+      AgentResourceRoleArn: !GetAtt AgentRole.Arn
+      AutoPrepare: true
+      Instruction: Find additional publications or background with the live_search function. Include source URLs and disclose unavailable sources.
+      ActionGroups:
+        - ActionGroupName: WebSearchTools
+          ActionGroupExecutor: {Lambda: !GetAtt LiveSearch.Arn}
+          FunctionSchema:
+            Functions:
+              - Name: live_search
+                Description: Search arXiv, Semantic Scholar and Wikipedia for missing evidence.
+                Parameters:
+                  query: {Type: string, Required: true, Description: CS research search terms}
+  LiveSearchPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref LiveSearch
+      Principal: bedrock.amazonaws.com
+      SourceArn: !GetAtt WebSearch.AgentArn
+      SourceAccount: !Ref AWS::AccountId
+  WebSearchAlias:
+    Type: AWS::Bedrock::AgentAlias
+    Properties: {AgentId: !GetAtt WebSearch.AgentId, AgentAliasName: release}
+  CSActions:
+    Type: AWS::Bedrock::Agent
+    Properties:
+      AgentName: !Sub '${AWS::StackName}-CSActions'
+      FoundationModel: !If [HasSubagentModel, !Ref SubagentModelArn, !Ref ModelId]
+      AgentResourceRoleArn: !GetAtt AgentRole.Arn
+      AutoPrepare: true
+      Instruction: Organize research findings with citations and use save_draft to store the draft report. Return the key findings to the supervisor.
+      ActionGroups:
+        - ActionGroupName: CSActionsTools
+          ActionGroupExecutor: {Lambda: !GetAtt SaveDraft.Arn}
+          FunctionSchema:
+            Functions:
+              - Name: save_draft
+                Description: Prepare and store structured CS research reports with evidence links.
+                Parameters:
+                  markdown: {Type: string, Required: true, Description: Research draft in Markdown with evidence URLs}
+  SaveDraftPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref SaveDraft
+      Principal: bedrock.amazonaws.com
+      SourceArn: !GetAtt CSActions.AgentArn
+      SourceAccount: !Ref AWS::AccountId
+  CSActionsAlias:
+    Type: AWS::Bedrock::AgentAlias
+    Properties: {AgentId: !GetAtt CSActions.AgentId, AgentAliasName: release}
+  Supervisor:
+    Type: AWS::Bedrock::Agent
+    Properties:
+      AgentName: !Sub '${AWS::StackName}-Supervisor'
+      FoundationModel: !If [HasSupervisorModel, !Ref SupervisorModelArn, !Ref ModelId]
+      AgentResourceRoleArn: !GetAtt SupervisorRole.Arn
+      AutoPrepare: true
+      Instruction: Coordinate your research collaborators. Retrieve evidence from Rag, use WebSearch for missing comparisons, then ask CSActions to persist the cited research draft. Return the complete answer with original URLs.
+      AgentCollaboration: SUPERVISOR
+      AgentCollaborators:
+        - CollaboratorName: Rag
+          CollaborationInstruction: Retrieve cited paper evidence from the OpenSearch-backed knowledge base.
+          AgentDescriptor: {AliasArn: !GetAtt RagAlias.AgentAliasArn}
+        - CollaboratorName: WebSearch
+          CollaborationInstruction: Search arXiv, Semantic Scholar and Wikipedia for missing evidence.
+          AgentDescriptor: {AliasArn: !GetAtt WebSearchAlias.AgentAliasArn}
+        - CollaboratorName: CSActions
+          CollaborationInstruction: Prepare and store structured CS research reports with evidence links.
+          AgentDescriptor: {AliasArn: !GetAtt CSActionsAlias.AgentAliasArn}
+  SupervisorAlias:
+    Type: AWS::Bedrock::AgentAlias
+    Properties: {AgentId: !GetAtt Supervisor.AgentId, AgentAliasName: release}
+  WorkflowLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 14}
+  Workflow:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: stepfunctions/research_workflow.json
+      DefinitionSubstitutions:
+        IngestArn: !GetAtt Ingest.Arn
+        SyncArn: !GetAtt Sync.Arn
+        GenerateArn: !GetAtt Generate.Arn
+        EvaluateArn: !GetAtt Evaluate.Arn
+        NotifyArn: !GetAtt Notify.Arn
+      Logging:
+        Level: ALL
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup: {LogGroupArn: !GetAtt WorkflowLogs.Arn}
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - {Effect: Allow, Action: 'lambda:InvokeFunction', Resource: [!GetAtt Ingest.Arn, !GetAtt Sync.Arn, !GetAtt Generate.Arn, !GetAtt Evaluate.Arn, !GetAtt Notify.Arn]}
+            - Effect: Allow
+              Action: ['logs:CreateLogDelivery','logs:GetLogDelivery','logs:UpdateLogDelivery','logs:DeleteLogDelivery','logs:ListLogDeliveries','logs:PutResourcePolicy','logs:DescribeResourcePolicies','logs:DescribeLogGroups']
+              Resource: '*'
+      Events:
+        DailyDigest:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 8 * * ? *)
+            State: !Ref DigestState
+            Input:
+              Fn::ToJsonString: {channel: digest, topic: !Ref DigestTopic}
+Outputs:
+  WorkflowId: {Value: !Ref Workflow, Export: {Name: !Sub '${AWS::StackName}-Workflow'}}
+  ReportsId: {Value: !Ref ReportsBucket, Export: {Name: !Sub '${AWS::StackName}-Reports'}}
+  PoolId: {Value: !Ref Pool, Export: {Name: !Sub '${AWS::StackName}-Pool'}}
+  ClientId: {Value: !Ref PoolClient, Export: {Name: !Sub '${AWS::StackName}-Client'}}

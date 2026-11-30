@@ -1,0 +1,137 @@
+{
+  "Comment": "CSMind research and scheduled digest workflow",
+  "StartAt": "Initialize",
+  "TimeoutSeconds": 3600,
+  "States": {
+    "Initialize": {
+      "Type": "Pass",
+      "Parameters": {
+        "topic.$": "$.topic",
+        "channel.$": "$.channel",
+        "run_id.$": "$$.Execution.Name"
+      },
+      "Next": "Ingest"
+    },
+    "Ingest": {
+      "Type": "Task",
+      "Resource": "${IngestArn}",
+      "Next": "SyncKnowledgeBase",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "SyncKnowledgeBase": {
+      "Type": "Task",
+      "Resource": "${SyncArn}",
+      "Next": "IndexReady",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "IndexReady": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.sync_status",
+          "StringEquals": "COMPLETE",
+          "Next": "RunSupervisor"
+        }
+      ],
+      "Default": "WaitForIndex"
+    },
+    "WaitForIndex": {
+      "Type": "Wait",
+      "Seconds": 20,
+      "Next": "SyncKnowledgeBase"
+    },
+    "RunSupervisor": {
+      "Type": "Task",
+      "Resource": "${GenerateArn}",
+      "Next": "Evaluate",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "Evaluate": {
+      "Type": "Task",
+      "Resource": "${EvaluateArn}",
+      "Next": "ScoreDecision",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "ScoreDecision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.evaluation.score",
+          "NumericGreaterThanEquals": 0.7,
+          "Next": "Notify"
+        },
+        {
+          "Variable": "$.attempt",
+          "NumericEquals": 1,
+          "Next": "BroadenContext"
+        }
+      ],
+      "Default": "FlagForReview"
+    },
+    "BroadenContext": {
+      "Type": "Pass",
+      "Result": 2,
+      "ResultPath": "$.attempt",
+      "Next": "RunSupervisor"
+    },
+    "FlagForReview": {
+      "Type": "Pass",
+      "Result": true,
+      "ResultPath": "$.review_required",
+      "Next": "Notify"
+    },
+    "Notify": {
+      "Type": "Task",
+      "Resource": "${NotifyArn}",
+      "End": true
+    }
+  }
+}

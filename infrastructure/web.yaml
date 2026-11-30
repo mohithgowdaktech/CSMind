@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: FastAPI on Elastic Beanstalk behind an internal application load balancer
+Parameters:
+  CoreStack: {Type: String, Default: csmind-core}
+  PlatformArn: {Type: String, Description: Supported Elastic Beanstalk Python 3.12 AL2023 platform ARN}
+  VpcId: {Type: 'AWS::EC2::VPC::Id'}
+  Subnets:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Two private subnets in different availability zones with outbound HTTPS access
+Resources:
+  LinkGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupDescription: HTTP API VPC link, VpcId: !Ref VpcId}
+  LoadBalancerGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Accept requests from the API link
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: !Ref LinkGroup}
+  WebRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSElasticBeanstalkWebTier']
+      Policies:
+        - PolicyName: Jobs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: states:StartExecution
+                Resource: {Fn::ImportValue: !Sub '${CoreStack}-Workflow'}
+              - Effect: Allow
+                Action: states:DescribeExecution
+                Resource: !Join [':', [!Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution', !Select [6, !Split [':', {Fn::ImportValue: !Sub '${CoreStack}-Workflow'}]], '*']]
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ['arn:${AWS::Partition}:s3:::${Bucket}/runs/*', {Bucket: {Fn::ImportValue: !Sub '${CoreStack}-Reports'}}]
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {Roles: [!Ref WebRole]}
+  ServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: elasticbeanstalk.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSElasticBeanstalkEnhancedHealth'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AWSElasticBeanstalkManagedUpdatesCustomerRolePolicy'
+  WebApp:
+    Type: AWS::ElasticBeanstalk::Application
+  Version:
+    Type: AWS::ElasticBeanstalk::ApplicationVersion
+    Properties: {ApplicationName: !Ref WebApp, SourceBundle: ../.build/web.zip}
+  Environment:
+    Type: AWS::ElasticBeanstalk::Environment
+    Properties:
+      ApplicationName: !Ref WebApp
+      PlatformArn: !Ref PlatformArn
+      VersionLabel: !Ref Version
+      OptionSettings:
+        - {Namespace: 'aws:elasticbeanstalk:environment', OptionName: ServiceRole, Value: !GetAtt ServiceRole.Arn}
+        - {Namespace: 'aws:elasticbeanstalk:environment', OptionName: LoadBalancerType, Value: application}
+        - {Namespace: 'aws:autoscaling:launchconfiguration', OptionName: IamInstanceProfile, Value: !Ref InstanceProfile}
+        - {Namespace: 'aws:ec2:vpc', OptionName: VPCId, Value: !Ref VpcId}
+        - {Namespace: 'aws:ec2:vpc', OptionName: Subnets, Value: !Join [',', !Ref Subnets]}
+        - {Namespace: 'aws:ec2:vpc', OptionName: ELBSubnets, Value: !Join [',', !Ref Subnets]}
+        - {Namespace: 'aws:ec2:vpc', OptionName: ELBScheme, Value: internal}
+        - {Namespace: 'aws:elbv2:loadbalancer', OptionName: SecurityGroups, Value: !Ref LoadBalancerGroup}
+        - {Namespace: 'aws:elbv2:loadbalancer', OptionName: ManagedSecurityGroup, Value: !Ref LoadBalancerGroup}
+        - {Namespace: 'aws:elasticbeanstalk:environment:process:default', OptionName: HealthCheckPath, Value: /health}
+        - {Namespace: 'aws:elasticbeanstalk:application:environment', OptionName: SFN_WORKFLOW_ARN, Value: {Fn::ImportValue: !Sub '${CoreStack}-Workflow'}}
+        - {Namespace: 'aws:elasticbeanstalk:application:environment', OptionName: S3_REPORTS_BUCKET, Value: {Fn::ImportValue: !Sub '${CoreStack}-Reports'}}
+        - {Namespace: 'aws:elasticbeanstalk:application:environment', OptionName: COGNITO_USER_POOL_ID, Value: {Fn::ImportValue: !Sub '${CoreStack}-Pool'}}
+        - {Namespace: 'aws:elasticbeanstalk:application:environment', OptionName: COGNITO_CLIENT_ID, Value: {Fn::ImportValue: !Sub '${CoreStack}-Client'}}
+        - {Namespace: 'aws:elasticbeanstalk:application:environment', OptionName: AWS_REGION, Value: !Ref 'AWS::Region'}
+Outputs:
+  EnvironmentName: {Value: !Ref Environment}
+  LinkGroupId: {Value: !Ref LinkGroup, Export: {Name: !Sub '${AWS::StackName}-LinkGroup'}}

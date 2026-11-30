@@ -1,0 +1,99 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CSMind paper corpus and vector retrieval
+Parameters:
+  IndexAdminArn:
+    Type: String
+    Description: IAM role ARN used by CloudFormation to create the index
+  CollectionName:
+    Type: String
+    Default: csmind-corpus
+Resources:
+  PapersBucket:
+    Type: AWS::S3::Bucket
+  Encryption:
+    Type: AWS::OpenSearchServerless::SecurityPolicy
+    Properties:
+      Name: !Ref CollectionName
+      Type: encryption
+      Policy: !Sub '{"Rules":[{"Resource":["collection/${CollectionName}"],"ResourceType":"collection"}],"AWSOwnedKey":true}'
+  Network:
+    Type: AWS::OpenSearchServerless::SecurityPolicy
+    Properties:
+      Name: !Ref CollectionName
+      Type: network
+      Policy: !Sub '[{"Rules":[{"Resource":["collection/${CollectionName}"],"ResourceType":"collection"}],"AllowFromPublic":true}]'
+  Collection:
+    Type: AWS::OpenSearchServerless::Collection
+    DependsOn: [Encryption, Network]
+    Properties:
+      Name: !Ref CollectionName
+      Type: VECTORSEARCH
+      StandbyReplicas: DISABLED
+  KnowledgeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: bedrock.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+      Policies:
+        - PolicyName: Corpus
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt PapersBucket.Arn}
+              - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub '${PapersBucket.Arn}/corpus/*'}
+              - {Effect: Allow, Action: 'aoss:APIAccessAll', Resource: !GetAtt Collection.Arn}
+              - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
+  Access:
+    Type: AWS::OpenSearchServerless::AccessPolicy
+    Properties:
+      Name: !Ref CollectionName
+      Type: data
+      Policy: !Sub '[{"Rules":[{"Resource":["index/${CollectionName}/*"],"ResourceType":"index","Permission":["aoss:*"]},{"Resource":["collection/${CollectionName}"],"ResourceType":"collection","Permission":["aoss:DescribeCollectionItems"]}],"Principal":["${IndexAdminArn}"]},{"Rules":[{"Resource":["index/${CollectionName}/*"],"ResourceType":"index","Permission":["aoss:DescribeIndex","aoss:ReadDocument","aoss:WriteDocument"]}],"Principal":["${KnowledgeRole.Arn}"]}]'
+  VectorIndex:
+    Type: AWS::OpenSearchServerless::Index
+    DependsOn: Access
+    Properties:
+      CollectionEndpoint: !GetAtt Collection.CollectionEndpoint
+      IndexName: csmind
+      Settings: {Index: {Knn: true}}
+      Mappings:
+        Properties:
+          embedding: {Type: knn_vector, Dimension: 1024, Method: {Engine: faiss, Name: hnsw, SpaceType: l2}}
+          passage: {Type: text}
+          metadata: {Type: text, Index: false}
+  Knowledge:
+    Type: AWS::Bedrock::KnowledgeBase
+    DependsOn: VectorIndex
+    Properties:
+      Name: csmind
+      RoleArn: !GetAtt KnowledgeRole.Arn
+      KnowledgeBaseConfiguration:
+        Type: VECTOR
+        VectorKnowledgeBaseConfiguration:
+          EmbeddingModelArn: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'
+      StorageConfiguration:
+        Type: OPENSEARCH_SERVERLESS
+        OpensearchServerlessConfiguration:
+          CollectionArn: !GetAtt Collection.Arn
+          VectorIndexName: csmind
+          FieldMapping: {VectorField: embedding, TextField: passage, MetadataField: metadata}
+  Source:
+    Type: AWS::Bedrock::DataSource
+    Properties:
+      Name: arxiv-corpus
+      KnowledgeBaseId: !Ref Knowledge
+      DataSourceConfiguration:
+        Type: S3
+        S3Configuration:
+          BucketArn: !GetAtt PapersBucket.Arn
+          InclusionPrefixes: [corpus/]
+Outputs:
+  KnowledgeId: {Value: !Ref Knowledge, Export: {Name: !Sub '${AWS::StackName}-Knowledge'}}
+  DataSourceId: {Value: !GetAtt Source.DataSourceId, Export: {Name: !Sub '${AWS::StackName}-Source'}}
+  CorpusBucket: {Value: !Ref PapersBucket, Export: {Name: !Sub '${AWS::StackName}-Bucket'}}

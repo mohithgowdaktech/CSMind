@@ -1,6 +1,7 @@
 import os
 
 import boto3
+from botocore.config import Config
 
 
 def client(service):
@@ -8,7 +9,9 @@ def client(service):
 
 
 def invoke_supervisor(session_id, prompt):
-    response = client("bedrock-agent-runtime").invoke_agent(
+    runtime = boto3.client("bedrock-agent-runtime", region_name=os.getenv("AWS_REGION", "ap-southeast-2"),
+                           config=Config(read_timeout=240, retries={"total_max_attempts": 1}))
+    response = runtime.invoke_agent(
         agentId=os.environ["BEDROCK_SUPERVISOR_AGENT_ID"],
         agentAliasId=os.environ["BEDROCK_SUPERVISOR_AGENT_ALIAS_ID"],
         sessionId=session_id, inputText=prompt)

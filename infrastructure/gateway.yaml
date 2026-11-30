@@ -1,0 +1,49 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Cognito-authenticated API Gateway routes to FastAPI
+Parameters:
+  CoreStack: {Type: String, Default: csmind-core}
+  WebStack: {Type: String, Default: csmind-web}
+  ListenerArn: {Type: String, Description: Elastic Beanstalk internal ALB HTTP listener ARN}
+  Subnets: {Type: 'List<AWS::EC2::Subnet::Id>'}
+Resources:
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties: {Name: CSMind, ProtocolType: HTTP}
+  Link:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: csmind-web
+      SubnetIds: !Ref Subnets
+      SecurityGroupIds: [{Fn::ImportValue: !Sub '${WebStack}-LinkGroup'}]
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      ConnectionId: !Ref Link
+      ConnectionType: VPC_LINK
+      IntegrationMethod: ANY
+      IntegrationType: HTTP_PROXY
+      IntegrationUri: !Ref ListenerArn
+      PayloadFormatVersion: '1.0'
+      RequestParameters: {'overwrite:path': '$request.path'}
+  Jwt:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      Name: Cognito
+      ApiId: !Ref Api
+      AuthorizerType: JWT
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration:
+        Audience: [{Fn::ImportValue: !Sub '${CoreStack}-Client'}]
+        Issuer: !Sub ['https://cognito-idp.${AWS::Region}.amazonaws.com/${Id}', {Id: {Fn::ImportValue: !Sub '${CoreStack}-Pool'}}]
+  Submit:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: {ApiId: !Ref Api, RouteKey: 'POST /jobs', Target: !Sub 'integrations/${Integration}', AuthorizationType: JWT, AuthorizerId: !Ref Jwt}
+  Status:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: {ApiId: !Ref Api, RouteKey: 'GET /jobs/{job_id}', Target: !Sub 'integrations/${Integration}', AuthorizationType: JWT, AuthorizerId: !Ref Jwt}
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties: {ApiId: !Ref Api, StageName: '$default', AutoDeploy: true}
+Outputs:
+  Endpoint: {Value: !GetAtt Api.ApiEndpoint}

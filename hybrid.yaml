@@ -1,0 +1,296 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: CSMind hybrid student deployment in Sydney
+Parameters:
+  FullTextEnabled: {Type: String, Default: 'true', AllowedValues: ['true', 'false']}
+  LLMBackend: {Type: String, Default: groq, AllowedValues: [groq, bedrock]}
+  GroqModel: {Type: String, Default: openai/gpt-oss-20b}
+  GroqKeyParameter: {Type: String, Default: /csmind/groq/api-key, AllowedPattern: '/[a-zA-Z0-9_./-]+'}
+  Sender: {Type: String, Default: ''}
+  Recipient: {Type: String, Default: ''}
+  DigestState: {Type: String, Default: DISABLED, AllowedValues: [ENABLED, DISABLED]}
+Rules:
+  DigestAddresses:
+    RuleCondition: !Equals [!Ref DigestState, ENABLED]
+    Assertions:
+      - Assert: !And [!Not [!Equals [!Ref Sender, '']], !Not [!Equals [!Ref Recipient, '']]]
+        AssertDescription: Scheduled digests require a sender and recipient
+Conditions:
+  DigestConfigured: !And [!Not [!Equals [!Ref Sender, '']], !Not [!Equals [!Ref Recipient, '']]]
+  UseGroq: !Equals [!Ref LLMBackend, groq]
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]
+    MemorySize: 256
+    Timeout: 180
+    CodeUri: .build/hybrid-workers.zip
+Resources:
+  VectorBucket:
+    Type: AWS::S3Vectors::VectorBucket
+  PaperIndex:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketArn: !GetAtt VectorBucket.VectorBucketArn
+      IndexName: paper-abstracts
+      Dimension: 256
+      DistanceMetric: cosine
+      DataType: float32
+      MetadataConfiguration: {NonFilterableMetadataKeys: [summary, title, id]}
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      LifecycleConfiguration:
+        Rules: [{Id: DemoReports, Status: Enabled, Prefix: runs/, ExpirationInDays: 30}, {Id: PassageCache, Status: Enabled, Prefix: passages/, ExpirationInDays: 30}]
+  PassageIndex:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketArn: !GetAtt VectorBucket.VectorBucketArn
+      IndexName: full-text-passages
+      Dimension: 256
+      DistanceMetric: cosine
+      DataType: float32
+      MetadataConfiguration: {NonFilterableMetadataKeys: [url, location, text]}
+  Evidence:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.services.fulltext.retrieve
+      Environment:
+        Variables:
+          PASSAGE_INDEX_ARN: !Ref PassageIndex
+          FULL_TEXT_ENABLED: !Ref FullTextEnabled
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt ReportsBucket.Arn}
+            - {Effect: Allow, Action: ['s3:GetObject','s3:PutObject'], Resource: !Sub '${ReportsBucket.Arn}/passages/*'}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors','s3vectors:PutVectors','s3vectors:QueryVectors'], Resource: !Ref PassageIndex}
+            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
+  EvidenceLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Evidence}', RetentionInDays: 7}
+  Sessions:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: session_id, AttributeType: S}]
+      KeySchema: [{AttributeName: session_id, KeyType: HASH}]
+  Papers:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: paper_id, AttributeType: S}]
+      KeySchema: [{AttributeName: paper_id, KeyType: HASH}]
+  Reports:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: report_id, AttributeType: S}]
+      KeySchema: [{AttributeName: report_id, KeyType: HASH}]
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+  PoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      DefaultRouteSettings: {ThrottlingBurstLimit: 5, ThrottlingRateLimit: 2}
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration:
+              issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Pool}'
+              audience: [!Ref PoolClient]
+  Http:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/hybrid-api.zip
+      Handler: lambdas.http_api.handler
+      Timeout: 25
+      MemorySize: 384
+      Environment:
+        Variables:
+          SFN_WORKFLOW_ARN: !Ref Workflow
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          COGNITO_USER_POOL_ID: !Ref Pool
+          COGNITO_CLIENT_ID: !Ref PoolClient
+      Events:
+        Workspace: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: '/', Method: GET, Auth: {Authorizer: NONE}}}
+        Submit: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /jobs, Method: POST}}
+        Read: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: '/jobs/{job_id}', Method: GET}}
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: 'states:StartExecution', Resource: !Ref Workflow}
+            - Effect: Allow
+              Action: ['states:DescribeExecution','states:GetExecutionHistory']
+              Resource: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:${Workflow.Name}:*'
+            - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub '${ReportsBucket.Arn}/runs/*'}
+  Supervisor:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.showcase.supervisor
+      Environment:
+        Variables:
+          LLM_BACKEND: !Ref LLMBackend
+          GROQ_MODEL: !Ref GroqModel
+          GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
+          BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
+          VECTOR_INDEX_ARN: !Ref PaperIndex
+          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+          DYNAMO_SESSIONS_TABLE: !Ref Sessions
+      Policies:
+        - Statement:
+            - !If [UseGroq, {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}, {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}]
+            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:QueryVectors'], Resource: !Ref PaperIndex}
+            - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: !GetAtt Sessions.Arn}
+  WebSearch:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.showcase.web_search
+      Environment:
+        Variables:
+          LLM_BACKEND: !Ref LLMBackend
+          GROQ_MODEL: !Ref GroqModel
+          GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
+          BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
+          VECTOR_INDEX_ARN: !Ref PaperIndex
+          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+          DYNAMO_PAPERS_TABLE: !Ref Papers
+      Policies:
+        - Statement:
+            - !If [UseGroq, {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}, {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}]
+            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:PutVectors'], Resource: !Ref PaperIndex}
+            - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: !GetAtt Papers.Arn}
+  Rag:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.showcase.rag
+      Environment:
+        Variables:
+          LLM_BACKEND: !Ref LLMBackend
+          GROQ_MODEL: !Ref GroqModel
+          GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
+          BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
+          VECTOR_INDEX_ARN: !Ref PaperIndex
+          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+      Policies:
+        - Statement:
+            - !If [UseGroq, {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}, {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}]
+            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:QueryVectors'], Resource: !Ref PaperIndex}
+  Actions:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.showcase.draft
+      Environment:
+        Variables:
+          LLM_BACKEND: !Ref LLMBackend
+          GROQ_MODEL: !Ref GroqModel
+          GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
+          BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
+      Policies:
+        - Statement:
+            - !If [UseGroq, {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}, {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}]
+  Evaluator:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.showcase.evaluate
+      Environment:
+        Variables:
+          EVALUATOR_MODEL_ID: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}
+  Finish:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.showcase.finish
+      Environment:
+        Variables:
+          S3_REPORTS_BUCKET: !Ref ReportsBucket
+          DYNAMO_REPORTS_TABLE: !Ref Reports
+          SES_SENDER_EMAIL: !Ref Sender
+          DIGEST_RECIPIENT: !Ref Recipient
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: ['s3:GetObject', 's3:PutObject'], Resource: !Sub '${ReportsBucket.Arn}/runs/*'}
+            - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: !GetAtt Reports.Arn}
+            - !If [DigestConfigured, {Effect: Allow, Action: 'ses:SendEmail', Resource: !Sub 'arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${Sender}'}, !Ref 'AWS::NoValue']
+  HttpLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Http}', RetentionInDays: 7}
+  SupervisorLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Supervisor}', RetentionInDays: 7}
+  WebSearchLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${WebSearch}', RetentionInDays: 7}
+  RagLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Rag}', RetentionInDays: 7}
+  ActionsLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Actions}', RetentionInDays: 7}
+  EvaluatorLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Evaluator}', RetentionInDays: 7}
+  FinishLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Finish}', RetentionInDays: 7}
+  ExecutionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 7}
+  Workflow:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: stepfunctions/hybrid_research.json
+      DefinitionSubstitutions:
+        SupervisorArn: !GetAtt Supervisor.Arn
+        WebSearchArn: !GetAtt WebSearch.Arn
+        RagArn: !GetAtt Rag.Arn
+        EvidenceArn: !GetAtt Evidence.Arn
+        ActionsArn: !GetAtt Actions.Arn
+        EvaluatorArn: !GetAtt Evaluator.Arn
+        FinishArn: !GetAtt Finish.Arn
+      Logging:
+        Level: ERROR
+        IncludeExecutionData: false
+        Destinations:
+          - CloudWatchLogsLogGroup: {LogGroupArn: !GetAtt ExecutionLogs.Arn}
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: [!GetAtt Supervisor.Arn, !GetAtt WebSearch.Arn, !GetAtt Rag.Arn, !GetAtt Evidence.Arn, !GetAtt Actions.Arn, !GetAtt Evaluator.Arn, !GetAtt Finish.Arn]
+            - Effect: Allow
+              Action: ['logs:CreateLogDelivery','logs:GetLogDelivery','logs:UpdateLogDelivery','logs:DeleteLogDelivery','logs:ListLogDeliveries','logs:PutResourcePolicy','logs:DescribeResourcePolicies','logs:DescribeLogGroups']
+              Resource: '*'
+      Events:
+        Digest:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 8 * * ? *)
+            State: !Ref DigestState
+            Input: '{"channel":"digest","topic":"efficient transformers"}'
+Outputs:
+  Endpoint: {Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}'}
+  WorkflowArn: {Value: !Ref Workflow}
+  UserPool: {Value: !Ref Pool}
+  ClientId: {Value: !Ref PoolClient}
+  ReportsBucketName: {Value: !Ref ReportsBucket}
+  IndexArn: {Value: !Ref PaperIndex}

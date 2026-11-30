@@ -1,0 +1,142 @@
+import hashlib
+import json
+import os
+import unittest
+from io import BytesIO
+from pathlib import Path
+from urllib.error import HTTPError
+from unittest.mock import MagicMock, patch
+
+from app.services import reasoning, vector_store
+from lambdas import showcase
+
+PAPER = {"id": "https://arxiv.org/abs/2401.00001", "title": "Attention", "summary": "A memory comparison."}
+NEW = {"id": "https://arxiv.org/abs/2402.00002", "title": "Follow-up", "summary": "Measures peak memory."}
+STATE = json.loads((Path(__file__).resolve().parents[1] / "stepfunctions/hybrid_research.json").read_text())
+
+
+def branch(state, event):
+    for test in state["Choices"]:
+        value = event
+        for part in test["Variable"][2:].split("."):
+            value = value[part]
+        if "StringEquals" in test and value == test["StringEquals"]:
+            return test["Next"]
+        if "NumericEquals" in test and value == test["NumericEquals"]:
+            return test["Next"]
+        if "NumericGreaterThanEquals" in test and value >= test["NumericGreaterThanEquals"]:
+            return test["Next"]
+    return state["Default"]
+
+
+class HybridWorkflow(unittest.TestCase):
+    def run_research(self, scores, cached):
+        reviews = iter(scores)
+        def reason(instruction, data, limit):
+            if "Plan the research" in instruction:
+                return '{"route":"cached","query":"attention","reason":"check corpus"}', {}
+            if "scholarly search" in instruction:
+                return data["gap"], {}
+            if "Select up to five" in instruction:
+                return "[1,2]", {}
+            return "Sources " + " ".join(p["id"] for p in data["sources"]), {}
+        def judge(model, instruction, data, limit):
+            self.assertEqual(model, "nova")
+            return json.dumps({"score": next(reviews), "reason": "test review", "query": "measured peak memory"}), {"inputTokens": 40}
+        event = {"run_id": "test", "topic": "efficient attention", "channel": "api"}
+        from app.services.fulltext import retrieve
+        handlers = {"Evidence": retrieve, "Supervisor": showcase.supervisor, "Rag": showcase.rag, "WebSearch": showcase.web_search,
+                    "Actions": showcase.draft, "Evaluator": showcase.evaluate, "Finish": showcase.finish}
+        aws = MagicMock()
+        with (patch.dict(os.environ, EVALUATOR_MODEL_ID="nova", S3_REPORTS_BUCKET="reports",
+                         DYNAMO_PAPERS_TABLE="papers", DYNAMO_REPORTS_TABLE="reports"),
+              patch.object(reasoning, "reason", side_effect=reason),
+              patch.object(reasoning, "converse", side_effect=judge),
+              patch.object(vector_store, "nearest", return_value=[PAPER] if cached else []),
+              patch.object(vector_store, "index_sources", return_value=1),
+              patch.object(showcase.sources, "live", return_value=([NEW], [])) as search,
+              patch.object(showcase, "save_session"), patch.object(showcase, "save_report") as save,
+              patch.object(showcase, "client", return_value=aws), patch("lambdas.workflow.client", return_value=aws),
+              patch("lambdas.workflow.get", return_value="report")):
+            start = STATE["States"][STATE["StartAt"]]
+            name = start["Next"]
+            for _ in range(24):
+                state = STATE["States"][name]
+                if state["Type"] == "Choice":
+                    name = branch(state, event)
+                    continue
+                if state["Type"] == "Pass":
+                    event[state["ResultPath"][2:]] = state["Result"]
+                else:
+                    handler = handlers[state["Resource"][2:-4]]
+                    event = handler(event, None)
+                if state.get("End"):
+                    break
+                name = state["Next"]
+            else:
+                self.fail("workflow did not terminate")
+            save.assert_called_once()
+            self.assertEqual(len(event["reviews"]), len(scores))
+            self.assertEqual(search.call_count, int(not cached) + len(scores) - 1)
+            if len(scores) > 1:
+                self.assertEqual(search.call_args.args, ("measured peak memory",))
+            return event
+
+    def test_empty_corpus_uses_live_sources(self):
+        self.assertEqual(self.run_research([0.7], False)["status"], "ready")
+
+    def test_cache_hit_avoids_live_calls(self):
+        self.assertEqual(self.run_research([0.8], True)["attempts"], 1)
+
+    def test_retry_delivers_revised_answer(self):
+        self.assertEqual(self.run_research([0.6, 0.9], True)["status"], "ready")
+
+    def test_two_failures_flag_review(self):
+        self.assertEqual(self.run_research([0.3, 0.5], False)["status"], "review_required")
+
+    def test_missing_citations_override_high_score(self):
+        with (patch.dict(os.environ, EVALUATOR_MODEL_ID="nova"), patch.object(reasoning, "converse",
+                return_value=('{"score":1,"reason":"ok","query":"evidence"}', {}))):
+            event = showcase.evaluate({"papers": [PAPER], "topic": "t", "answer": "Unsupported",
+                                       "run_id": "job", "attempt": 1, "usage": []}, None)
+        self.assertEqual(event["evaluation"]["score"], 0)
+
+
+class Providers(unittest.TestCase):
+    def test_groq_reads_secret_and_normalizes_response(self):
+        aws = MagicMock()
+        aws.get_parameter.return_value = {"Parameter": {"Value": "test-only"}}
+        response = {"choices": [{"message": {"content": " ok "}}], "usage": {"prompt_tokens": 5, "completion_tokens": 3}}
+        with (patch.dict(os.environ, {"LLM_BACKEND": "groq", "GROQ_KEY_PARAMETER": "/test"}, clear=True),
+              patch.object(reasoning, "client", return_value=aws),
+              patch.object(reasoning, "urlopen", return_value=BytesIO(json.dumps(response).encode())) as http):
+            self.assertEqual(reasoning.reason("choose", {"q": "test"}), ("ok", {"inputTokens": 5, "outputTokens": 3}))
+            req = http.call_args.args[0]
+            self.assertEqual(json.loads(req.data)["model"], "openai/gpt-oss-20b")
+            self.assertEqual(req.get_header("Authorization"), "Bearer test-only")
+            aws.get_parameter.assert_called_once_with(Name="/test", WithDecryption=True)
+
+    def test_bedrock_switch_skips_groq(self):
+        with (patch.dict(os.environ, LLM_BACKEND="bedrock", BEDROCK_MODEL_ARN="profile"),
+              patch.object(reasoning, "converse", return_value=("answer", {})) as converse,
+              patch.object(reasoning, "urlopen") as http):
+            self.assertEqual(reasoning.reason("draft", {}), ("answer", {}))
+            self.assertEqual(converse.call_args.args[0], "profile")
+            http.assert_not_called()
+
+    def test_groq_throttling_is_retryable(self):
+        with (patch.dict(os.environ, LLM_BACKEND="groq", GROQ_API_KEY="test-only"),
+              patch.object(reasoning, "urlopen", side_effect=HTTPError("https://example.org",429,"limit",{},None))):
+            with self.assertRaises(reasoning.ProviderBusy):
+                reasoning.reason("draft", {})
+
+    def test_vector_cache_skips_known_papers(self):
+        service = MagicMock()
+        key = hashlib.sha256(PAPER["id"].encode()).hexdigest()
+        service.get_vectors.return_value = {"vectors": [{"key": key}]}
+        with (patch.dict(os.environ, VECTOR_INDEX_ARN="index"), patch.object(vector_store, "client", return_value=service),
+              patch.object(vector_store, "embedding", return_value=[0.1] * 256) as embed):
+            self.assertEqual(vector_store.index_sources([PAPER, NEW, NEW]), 1)
+            self.assertEqual(vector_store.index_sources([PAPER]), 0)
+            embed.assert_called_once_with(NEW["title"] + "\n" + NEW["summary"])
+            self.assertEqual(service.put_vectors.call_args.kwargs["vectors"][0]["metadata"], NEW)

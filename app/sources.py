@@ -1,0 +1,77 @@
+"""Public research metadata used by ingestion and the search action group."""
+import html
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from xml.etree.ElementTree import ParseError
+
+from app.research import search
+
+
+def fetch(url, params=None):
+    if params:
+        url += "?" + urlencode(params)
+    request = Request(url, headers={"User-Agent": "CSMind/1.0 (student research tool)"})
+    with urlopen(request, timeout=8) as response:
+        return json.load(response)
+
+
+def paper_repositories(paper_id):
+    match = re.fullmatch(r"https?://arxiv\.org/abs/(\d{4}\.\d{4,5})(?:v\d+)?", paper_id)
+    if not match:
+        return []
+    try:
+        result = fetch("https://paperswithcode.co/api/v1/papers/arxiv/" + match[1],
+                       {"include_resources": "true"})
+    except HTTPError as exc:
+        if exc.code == 404:
+            return []
+        raise
+    repos = []
+    for item in result["repositories"][:3]:
+        url = item["url"]
+        repo = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)/?", url or "")
+        if not repo:
+            continue
+        record = {"url": url, "official": item["is_official"], "source": "Papers with Code"}
+        try:
+            metadata = fetch("https://api.github.com/repos/" + repo[1])
+            record["stars"] = metadata["stargazers_count"]
+        except (URLError, TimeoutError):
+            record["github_status"] = "unavailable"
+        repos.append(record)
+    return repos
+
+
+def semantic(topic):
+    result = fetch("https://api.semanticscholar.org/graph/v1/paper/search", {
+        "query": topic, "limit": 4, "fields": "title,url,abstract"})
+    return [{"title": r["title"], "id": r["url"], "summary": r["abstract"]}
+            for r in result["data"] if r.get("abstract") and r.get("url")]
+
+
+def wikipedia(topic):
+    result = fetch("https://en.wikipedia.org/w/api.php", {
+        "action": "query", "format": "json", "list": "search", "srsearch": topic, "srlimit": 3})
+    return [{"id": f"https://en.wikipedia.org/?curid={r['pageid']}", "title": r["title"],
+             "summary": html.unescape(re.sub(r"<[^>]+>", "", r["snippet"]))}
+            for r in result["query"]["search"]]
+
+
+def live(topic):
+    results, unavailable = [], []
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        requests = [
+            ("arXiv", pool.submit(search, topic, broaden=True)),
+            ("Semantic Scholar", pool.submit(semantic, topic)),
+            ("Wikipedia", pool.submit(wikipedia, topic)),
+        ]
+        for name, request in requests:
+            try:
+                results.extend(request.result()[:4])
+            except (URLError, TimeoutError, ValueError, KeyError, ParseError) as exc:
+                unavailable.append(f"{name}: {type(exc).__name__}")
+    return results, unavailable

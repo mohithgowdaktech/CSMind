@@ -1,0 +1,190 @@
+{
+  "StartAt": "Initialize",
+  "TimeoutSeconds": 1200,
+  "States": {
+    "Initialize": {
+      "Type": "Pass",
+      "Parameters": {
+        "topic.$": "$.topic",
+        "channel.$": "$.channel",
+        "run_id.$": "$$.Execution.Name"
+      },
+      "Next": "PlanResearch"
+    },
+    "PlanResearch": {
+      "Type": "Task",
+      "Resource": "${SupervisorArn}",
+      "Next": "ChooseSource",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ProviderBusy"
+          ],
+          "IntervalSeconds": 65,
+          "MaxAttempts": 1,
+          "BackoffRate": 1
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "LiveSearch": {
+      "Type": "Task",
+      "Resource": "${WebSearchArn}",
+      "Next": "RankPassages",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ProviderBusy"
+          ],
+          "IntervalSeconds": 65,
+          "MaxAttempts": 1,
+          "BackoffRate": 1
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "RankPassages": {
+      "Type": "Task",
+      "Resource": "${RagArn}",
+      "Next": "RetrieveFullTextEvidence",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ProviderBusy"
+          ],
+          "IntervalSeconds": 65,
+          "MaxAttempts": 1,
+          "BackoffRate": 1
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "DraftReport": {
+      "Type": "Task",
+      "Resource": "${ActionsArn}",
+      "Next": "EvaluateEvidence",
+      "Retry": [{"ErrorEquals":["ProviderBusy"],"IntervalSeconds":65,"MaxAttempts":1},{"ErrorEquals":["Lambda.TooManyRequestsException","Lambda.ServiceException","ThrottlingException"],"IntervalSeconds":4,"MaxAttempts":2}]
+    },
+    "RetrieveFullTextEvidence": {
+      "Type": "Task",
+      "Resource": "${EvidenceArn}",
+      "Next": "DraftReport",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ProviderBusy"
+          ],
+          "IntervalSeconds": 65,
+          "MaxAttempts": 1,
+          "BackoffRate": 1
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "EvaluateEvidence": {
+      "Type": "Task",
+      "Resource": "${EvaluatorArn}",
+      "Next": "QualityDecision",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ProviderBusy"
+          ],
+          "IntervalSeconds": 65,
+          "MaxAttempts": 1,
+          "BackoffRate": 1
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ]
+    },
+    "SaveReport": {
+      "Type": "Task",
+      "Resource": "${FinishArn}",
+      "End": true
+    },
+    "ChooseSource": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.route",
+          "StringEquals": "cached",
+          "Next": "RankPassages"
+        }
+      ],
+      "Default": "LiveSearch"
+    },
+    "QualityDecision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.evaluation.score",
+          "NumericGreaterThanEquals": 0.7,
+          "Next": "SaveReport"
+        },
+        {
+          "Variable": "$.attempt",
+          "NumericEquals": 1,
+          "Next": "RetryWithEvidenceGap"
+        }
+      ],
+      "Default": "MarkForReview"
+    },
+    "RetryWithEvidenceGap": {
+      "Type": "Pass",
+      "Result": 2,
+      "ResultPath": "$.attempt",
+      "Next": "LiveSearch"
+    },
+    "MarkForReview": {
+      "Type": "Pass",
+      "Result": true,
+      "ResultPath": "$.review_required",
+      "Next": "SaveReport"
+    }
+  }
+}

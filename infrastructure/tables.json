@@ -1,4 +1,12 @@
 {
+  "Outputs": {
+    "SessionsName": {"Value": {"Ref": "Sessions"}},
+    "PapersName": {"Value": {"Ref": "Papers"}},
+    "ReportsName": {"Value": {"Ref": "Reports"}},
+    "SessionsArn": {"Value": {"Fn::GetAtt": ["Sessions", "Arn"]}},
+    "PapersArn": {"Value": {"Fn::GetAtt": ["Papers", "Arn"]}},
+    "ReportsArn": {"Value": {"Fn::GetAtt": ["Reports", "Arn"]}}
+  },
   "Resources": {
     "Sessions": {
       "Type": "AWS::DynamoDB::Table",
