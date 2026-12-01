@@ -49,6 +49,8 @@ To switch providers, change `LLM_BACKEND` in your shell and rerun the deployment
 
 ## Show a real execution
 
+For signed-in workspace jobs, two low scores pause the execution before the final report is written. The workspace displays the draft and the reasons for review. **Approve and save** records the user's decision and optional comment in the evidence audit and saves a report labeled `human_approved`. **Research again** requires feedback and sends it into the live search for the same question. A revised draft that still scores below 0.7 returns to the reviewer. Use the same account and the workspace URL containing the job ID to reconnect. A pending review expires after seven days, subject to the overall eight-day execution limit. Digest runs continue to deliver flagged reports for offline review.
+
 Open the stack's `Endpoint` in a browser for the research workspace. **Play example** animates a labeled sample run. **Sign in** uses the Cognito app client. After authentication, **Run research** submits the question and polls the caller's execution history every three seconds. The map shows the cached-source shortcut, the live-search path and the evaluation retry loop. The run history records state entries; the completed result includes scores, reasons and the answer. You can also open `app/workspace.html` locally for the sample animation.
 
 1. In the Cognito console, open the user pool identified by the stack's `UserPool` output. Create a demo user with their email and a temporary password.

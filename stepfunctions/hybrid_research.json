@@ -1,6 +1,6 @@
 {
   "StartAt": "Initialize",
-  "TimeoutSeconds": 1200,
+  "TimeoutSeconds": 691200,
   "States": {
     "Initialize": {
       "Type": "Pass",
@@ -184,7 +184,31 @@
       "Type": "Pass",
       "Result": true,
       "ResultPath": "$.review_required",
-      "Next": "SaveReport"
+      "Next": "InteractiveReview"
+    },
+    "InteractiveReview": {
+      "Type": "Choice",
+      "Choices": [{"Variable":"$.channel","StringEquals":"workspace","Next":"WaitForReviewer"}],
+      "Default": "SaveReport"
+    },
+    "WaitForReviewer": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSeconds": 604800,
+      "Parameters": {"FunctionName":"${FinishArn}","Payload":{"draft.$":"$","task_token.$":"$$.Task.Token"}},
+      "ResultPath": "$.human",
+      "Next": "ReviewDecision"
+    },
+    "ReviewDecision": {
+      "Type": "Choice",
+      "Choices": [{"Variable":"$.human.action","StringEquals":"approve","Next":"SaveReport"}],
+      "Default": "ResearchUserFeedback"
+    },
+    "ResearchUserFeedback": {
+      "Type":"Pass",
+      "InputPath":"$.human.feedback",
+      "ResultPath":"$.query",
+      "Next":"LiveSearch"
     }
   }
 }

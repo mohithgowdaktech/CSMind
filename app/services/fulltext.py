@@ -77,7 +77,8 @@ def load_paper(identifier):
 def retrieve(event, context):
     topic = event["topic"]
     result = {**event, "passages": []}
-    if os.getenv("FULL_TEXT_ENABLED", "true") != "true" or not COMPARISON.search(topic):
+    application_question = re.search(r"\b(can|could|has|have)\b.*\b(used|use|applied|apply|recognition|detection)\b", topic, re.I)
+    if os.getenv("FULL_TEXT_ENABLED", "true") != "true" or not (COMPARISON.search(topic) or application_question):
         return result
     ids = list(dict.fromkeys(m[1] for p in event["papers"] if (m := PAPER.fullmatch(p["id"]))))[:2]
     query = topic + " " + event.get("query", "")

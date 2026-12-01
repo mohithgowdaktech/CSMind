@@ -152,16 +152,20 @@ Resources:
       MemorySize: 384
       Environment:
         Variables:
+          DYNAMO_REPORTS_TABLE: !Ref Reports
           SFN_WORKFLOW_ARN: !Ref Workflow
           S3_REPORTS_BUCKET: !Ref ReportsBucket
           COGNITO_USER_POOL_ID: !Ref Pool
           COGNITO_CLIENT_ID: !Ref PoolClient
       Events:
         Workspace: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: '/', Method: GET, Auth: {Authorizer: NONE}}}
+        Review: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: '/jobs/{job_id}/review', Method: POST}}
         Submit: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /jobs, Method: POST}}
         Read: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: '/jobs/{job_id}', Method: GET}}
       Policies:
         - Statement:
+            - {Effect: Allow, Action: 'states:SendTaskSuccess', Resource: '*'}
+            - {Effect: Allow, Action: 'dynamodb:GetItem', Resource: !GetAtt Reports.Arn}
             - {Effect: Allow, Action: 'states:StartExecution', Resource: !Ref Workflow}
             - Effect: Allow
               Action: ['states:DescribeExecution','states:GetExecutionHistory']

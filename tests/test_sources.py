@@ -9,8 +9,8 @@ class LiveSearch(unittest.TestCase):
     def test_providers_overlap_and_partial_results_keep_source_order(self):
         started = Barrier(3, timeout=5)
 
-        def arxiv(topic, *, broaden):
-            self.assertTrue(broaden)
+        def arxiv(topic, *, focused):
+            self.assertTrue(focused)
             started.wait()
             return list(range(5))
 

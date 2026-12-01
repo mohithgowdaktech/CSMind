@@ -3,6 +3,7 @@ import json
 import os
 from functools import lru_cache
 from uuid import UUID, uuid4
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -47,7 +48,7 @@ def submit(request: ResearchRequest, user: str = Depends(owner)):
         raise HTTPException(422, "Enter a research question")
     job = uuid4()
     client("stepfunctions").start_execution(stateMachineArn=os.environ["SFN_WORKFLOW_ARN"],
-        name=f"{user}-{job}", input=json.dumps({"topic": request.topic.strip(), "channel": "api"}))
+        name=f"{user}-{job}", input=json.dumps({"topic": request.topic.strip(), "channel": "workspace"}))
     return {"job_id": job, "status_url": f"/jobs/{job}"}
 
 
@@ -73,8 +74,52 @@ def result(job_id: UUID, user: str = Depends(owner), trace: bool = False):
                         steps.append({"state": event[field]["name"], "phase": phase,
                                       "time": event["timestamp"].isoformat()})
         progress["steps"] = steps
+    if execution["status"] == "RUNNING":
+        recent = steps if trace else []
+        if not trace:
+            history = service.get_execution_history(executionArn=execution_arn, reverseOrder=True,
+                                                     maxResults=8, includeExecutionData=False)
+            recent = [{"state": e["stateEnteredEventDetails"]["name"], "phase": "start"}
+                      for e in reversed(history["events"]) if "stateEnteredEventDetails" in e]
+        if recent and recent[-1]["state"] == "WaitForReviewer" and recent[-1]["phase"] == "start":
+            row = pending_row(user, job_id)
+            if "token" in row:
+                return {"status": "awaiting_review", "revision": row["revision"]["S"],
+                        **json.loads(row["preview"]["S"]), **progress}
     if execution["status"] != "SUCCEEDED":
         return {"status": execution["status"], **progress}
     output = json.loads(execution["output"])
     report = client("s3").get_object(Bucket=os.environ["S3_REPORTS_BUCKET"], Key=output.pop("report_key"))
     return {**output, **progress, "answer": report["Body"].read().decode()}
+
+
+def pending_row(user, job_id):
+    from app.services.aws import client
+    return client("dynamodb").get_item(TableName=os.environ["DYNAMO_REPORTS_TABLE"],
+        Key={"report_id": {"S": f"{user}-{job_id}"}}, ConsistentRead=True).get("Item", {})
+
+
+class HumanReview(BaseModel):
+    action: Literal["approve", "research"]
+    feedback: str = Field(default="", max_length=1000)
+    revision: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+@router.post("/{job_id}/review", status_code=202)
+def review(job_id: UUID, decision: HumanReview, user: str = Depends(owner)):
+    from botocore.exceptions import ClientError
+    from app.services.aws import client
+    feedback = decision.feedback.strip()
+    if decision.action == "research" and not feedback:
+        raise HTTPException(422, "Describe what the next search should investigate.")
+    row = pending_row(user, job_id)
+    if row.get("revision", {}).get("S") != decision.revision or "token" not in row:
+        raise HTTPException(409, "This draft is no longer awaiting your decision.")
+    try:
+        client("stepfunctions").send_task_success(taskToken=row["token"]["S"],
+            output=json.dumps({"action": decision.action, "feedback": feedback, "revision": decision.revision}))
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] in {"TaskTimedOut", "InvalidToken", "TaskDoesNotExist"}:
+            raise HTTPException(409, "This decision has expired or was already submitted.") from exc
+        raise
+    return {"status": "RUNNING"}

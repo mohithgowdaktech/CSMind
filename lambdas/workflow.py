@@ -81,6 +81,8 @@ def generate(event, context):
 
 
 def evaluate(event, context):
+    if event.get("human", {}).get("action") == "approve":
+        status = "human_approved"
     answer = get(event["answer_key"])
     evidence = json.loads(get(event["evidence_key"]))
     known = {paper["id"] for paper in evidence}
@@ -118,6 +120,8 @@ def evaluate(event, context):
 
 def notify(event, context):
     status = "review_required" if event.get("review_required") else "ready"
+    if event.get("human", {}).get("action") == "approve":
+        status = "human_approved"
     answer = get(event["answer_key"])
     result = {"status": status, "attempts": event["attempt"], "evaluation": event["evaluation"],
               "report_key": event["answer_key"], "warnings": event["warnings"]}

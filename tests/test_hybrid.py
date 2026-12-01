@@ -33,7 +33,7 @@ class HybridWorkflow(unittest.TestCase):
     def run_research(self, scores, cached):
         reviews = iter(scores)
         def reason(instruction, data, limit, **options):
-            if "Judge relevance" in instruction:
+            if "Judge whether" in instruction:
                 return json.dumps({"score": next(reviews), "reason": "test review", "query": "measured peak memory"}), {"inputTokens": 40}
             if "Classify the supplied records" in instruction:
                 return '{"route":"cached","query":"attention","reason":"check corpus"}', {}

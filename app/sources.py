@@ -65,7 +65,7 @@ def live(topic):
     results, unavailable = [], []
     with ThreadPoolExecutor(max_workers=3) as pool:
         requests = [
-            ("arXiv", pool.submit(search, topic, broaden=True)),
+            ("arXiv", pool.submit(scholarly_search, topic)),
             ("Semantic Scholar", pool.submit(semantic, topic)),
             ("Wikipedia", pool.submit(wikipedia, topic)),
         ]
@@ -75,3 +75,9 @@ def live(topic):
             except (URLError, TimeoutError, ValueError, KeyError, ParseError) as exc:
                 unavailable.append(f"{name}: {type(exc).__name__}")
     return results, unavailable
+
+
+def scholarly_search(topic):
+    topic = re.sub(r"\bevidence gap\b", "", topic, flags=re.I).strip() or topic
+    focused = search(topic, focused=True)
+    return focused or search(topic, broaden=True)

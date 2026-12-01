@@ -4,11 +4,18 @@ from urllib.request import urlopen
 from xml.etree import ElementTree as ET
 
 
-def search(topic, broaden=False):
+def search(topic, broaden=False, *, focused=False):
     words = re.findall(r"[^\W_]+", topic, re.UNICODE)
     if not words:
         raise ValueError("Enter a topic with at least one word")
     terms = " OR ".join("all:" + w for w in words) if broaden else 'all:"' + " ".join(words) + '"'
+    if focused:
+        noise = {"a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+                 "for", "from", "how", "in", "is", "of", "on", "or", "the", "to", "used",
+                 "using", "what", "which", "with"}
+        keywords = list(dict.fromkeys(w.lower() for w in words if w.lower() not in noise))
+        if keywords:
+            terms = " AND ".join("all:" + w for w in keywords[:8])
     params = urlencode({"search_query": f"cat:cs.* AND ({terms})", "max_results": 10})
     with urlopen("https://export.arxiv.org/api/query?" + params, timeout=15) as response:
         root = ET.fromstring(response.read())
