@@ -73,15 +73,15 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: lambdas.scholar.handler
-      Timeout: 25
+      Timeout: 45
       Environment:
         Variables:
           SLOT_TABLE: !Ref Sessions
-          SCHOLAR_KEY_PARAMETER: /csmind/semantic-scholar/api-key
+          UNPAYWALL_CONTACT_PARAMETER: /csmind/unpaywall/contact-email
       Policies:
         - Statement:
             - {Effect: Allow, Action: ['dynamodb:GetItem','dynamodb:UpdateItem'], Resource: !GetAtt Sessions.Arn}
-            - {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/csmind/semantic-scholar/api-key'}
+            - {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/csmind/unpaywall/contact-email'}
   ScholarLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub '/aws/lambda/${Scholar}', RetentionInDays: 7}

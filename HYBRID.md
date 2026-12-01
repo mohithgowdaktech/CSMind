@@ -5,7 +5,7 @@ Deploy one stack in Sydney. API Gateway authenticates requests with Cognito and 
 | Work | Implementation |
 | --- | --- |
 | Supervisor | Groq selects cached evidence or live search after inspecting the nearest stored abstracts. An empty corpus triggers live search. |
-| Web Search | Groq formulates a query. Lambda searches arXiv, Semantic Scholar and Wikipedia, records source failures, and writes public source records to DynamoDB. |
+| Web Search | Groq formulates a query. Lambda searches arXiv, Crossref and Wikipedia, records source failures, and writes public source records to DynamoDB. |
 | Semantic retrieval | MiniLM on Lambda embeds source text and queries at 384 dimensions. S3 Vectors stores and ranks the vectors. The RAG specialist selects up to five relevant passages. |
 | CS Actions | Groq drafts a comparison with original URLs, reports the evidence for benchmarks, and identifies gaps. |
 | Evaluation | Groq scores the draft against its evidence. A score below 0.7 triggers one new search using the evaluator's query. A second low score flags the report for review. |
@@ -49,7 +49,7 @@ To switch providers, change `LLM_BACKEND` in your shell and rerun the deployment
 
 ## Show a real execution
 
-Each new job checks Semantic Scholar alongside the original retrieval route. The Scholar Lambda uses a conditional DynamoDB update to space requests. Step Functions waits outside Lambda between attempts. The search uses the public endpoint until a Standard SecureString named `/csmind/semantic-scholar/api-key` exists in Sydney. Adding the key enables the authenticated header on the next attempt.
+Each job checks Crossref alongside the existing retrieval route and resolves the first two DOI results through Unpaywall. Before deployment, store your Unpaywall contact email in Sydney Parameter Store at `/csmind/unpaywall/contact-email`. Only Unpaywall receives this address. The audit records available locations and lookup failures. The evidence reader prefers arXiv HTML and extracts PDF passages from supported academic hosts. DynamoDB and Step Functions handle Crossref throttling.
 
 After three unsuccessful attempts, or a cooldown exceeding 60 seconds, signed-in users can retry the source or explicitly continue with the available evidence. Unattended jobs fail at this gate. A successful search with zero matches completes the source check. The full-text reader prefers arXiv HTML and can read text from PDFs on approved academic hosts. Its PDF budget is 8 MB and the first 20 pages. Scanned pages require OCR and can yield no usable passages.
 

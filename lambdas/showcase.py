@@ -69,7 +69,9 @@ def rag(event, context):
             identity = re.sub(r"v[0-9]+$", "", identity)
         else:
             identity = paper.get("doi") or identity
-        combined.setdefault(identity, paper)
+        existing = combined.setdefault(identity, paper)
+        if not existing.get("summary") and paper.get("summary"):
+            combined[identity] = {**existing, "summary": paper["summary"]}
     papers = list(combined.values())[:16]
     if not papers:
         return {**event, "papers": []}
@@ -147,7 +149,7 @@ def finish(event, context):
         token = event["task_token"]
         revision = hashlib.sha256(token.encode()).hexdigest()
         source = event.get("kind") == "source"
-        preview = {"kind": "source", "answer": "Semantic Scholar could not complete this check: " + draft["scholar"]["reason"],
+        preview = {"kind": "source", "answer": "Crossref could not complete this check: " + draft["scholar"]["reason"],
                    "reviews": []} if source else {"kind": "report", "answer": draft["answer"], "reviews": draft["reviews"]}
         item = {"report_id": {"S": draft["run_id"]}, "token": {"S": token},
                 "revision": {"S": revision}, "preview": {"S": json.dumps(preview)}}
