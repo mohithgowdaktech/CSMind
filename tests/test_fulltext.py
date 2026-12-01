@@ -28,7 +28,7 @@ class FullText(unittest.TestCase):
 
     def test_missing_paper_is_explicit(self):
         event = {"topic": "compare memory", "papers": [{"id": URL.replace("/html/", "/abs/")}], "warnings": []}
-        with patch.object(fulltext, "load_paper", side_effect=URLError("missing")):
+        with patch.object(fulltext, "load_paper", side_effect=URLError("missing")), patch.object(fulltext, "pdf_passages", side_effect=URLError("missing")):
             result = fulltext.retrieve(event, None)
         self.assertFalse(result["passages"])
         self.assertTrue(result["warnings"])

@@ -69,6 +69,22 @@ Resources:
       DistanceMetric: cosine
       DataType: float32
       MetadataConfiguration: {NonFilterableMetadataKeys: [url, location, text]}
+  Scholar:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: lambdas.scholar.handler
+      Timeout: 25
+      Environment:
+        Variables:
+          SLOT_TABLE: !Ref Sessions
+          SCHOLAR_KEY_PARAMETER: /csmind/semantic-scholar/api-key
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: ['dynamodb:GetItem','dynamodb:UpdateItem'], Resource: !GetAtt Sessions.Arn}
+            - {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/csmind/semantic-scholar/api-key'}
+  ScholarLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${Scholar}', RetentionInDays: 7}
   MiniLM:
     Type: AWS::Serverless::Function
     Properties:
@@ -296,6 +312,7 @@ Resources:
       Type: STANDARD
       DefinitionUri: stepfunctions/hybrid_research.json
       DefinitionSubstitutions:
+        ScholarArn: !GetAtt Scholar.Arn
         SupervisorArn: !GetAtt Supervisor.Arn
         WebSearchArn: !GetAtt WebSearch.Arn
         RagArn: !GetAtt Rag.Arn
@@ -312,7 +329,7 @@ Resources:
         - Statement:
             - Effect: Allow
               Action: lambda:InvokeFunction
-              Resource: [!GetAtt Supervisor.Arn, !GetAtt WebSearch.Arn, !GetAtt Rag.Arn, !GetAtt Evidence.Arn, !GetAtt Actions.Arn, !GetAtt Evaluator.Arn, !GetAtt Finish.Arn]
+              Resource: [!GetAtt Scholar.Arn, !GetAtt Supervisor.Arn, !GetAtt WebSearch.Arn, !GetAtt Rag.Arn, !GetAtt Evidence.Arn, !GetAtt Actions.Arn, !GetAtt Evaluator.Arn, !GetAtt Finish.Arn]
             - Effect: Allow
               Action: ['logs:CreateLogDelivery','logs:GetLogDelivery','logs:UpdateLogDelivery','logs:DeleteLogDelivery','logs:ListLogDeliveries','logs:PutResourcePolicy','logs:DescribeResourcePolicies','logs:DescribeLogGroups']
               Resource: '*'

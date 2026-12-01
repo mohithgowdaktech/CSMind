@@ -38,7 +38,7 @@ def web_search(event, context):
         "Use singular nouns. Omit instructions, generic filler and the phrase evidence gap. "
         "If a previous search missed the target, use a synonym or model name supplied in the feedback.",
         {"topic": event["topic"], "gap": event["query"]}, 60)
-    fresh, warnings = sources.live(query.strip()[:180] or event["query"])
+    fresh, warnings = sources.live(query.strip()[:180] or event["query"], include_scholar=False)
     fresh = [{k: p[k][:limit] for k, limit in [("id", 500), ("title", 240), ("summary", 1600)]}
              for p in fresh[:12]]
     count = vector_store.index_sources(fresh)
@@ -56,7 +56,21 @@ def web_search(event, context):
 def rag(event, context):
     ranked = vector_store.nearest(event["query"]) if event["route"] == "live" else event["papers"]
     candidates = {p["id"]: p for p in ranked + event["papers"]}
-    papers = list(candidates.values())[:12]
+    if event.get("source_decision", {}).get("action") == "continue_sources":
+        warning = "User continued after " + event["scholar"]["reason"]
+        if warning not in event["warnings"]:
+            event = {**event, "warnings": [*event["warnings"], warning]}
+    scholarly = event.get("scholar", {}).get("papers", [])
+    combined = {}
+    for paper in scholarly + list(candidates.values()):
+        identity = paper["id"].replace("http://", "https://").split("/abs/")[-1]
+        if "arxiv.org/abs/" in paper["id"]:
+            import re
+            identity = re.sub(r"v[0-9]+$", "", identity)
+        else:
+            identity = paper.get("doi") or identity
+        combined.setdefault(identity, paper)
+    papers = list(combined.values())[:16]
     if not papers:
         return {**event, "papers": []}
     choices = [{"number": i, "title": p["title"], "excerpt": p["summary"][:380]}
@@ -86,7 +100,7 @@ def draft(event, context):
         "and name the table or section. Include units, baseline and conditions; omit numbers when evidence "
         "is missing or settings differ. Avoid numbered lists.",
         {"question": event["topic"], "sources": event["papers"], "passages": event.get("passages", []),
-         "prior_review": event.get("evaluation")}, 550)
+         "evidence_types": "Paper summaries are abstract or metadata only. Only passages are full text. Label the evidence used for each citation.", "prior_review": event.get("evaluation")}, 550)
     return {**event, "answer": answer,
             "usage": event["usage"] + [{"role": "cs_actions", **usage}]}
 
@@ -132,9 +146,11 @@ def finish(event, context):
         draft = event["draft"]
         token = event["task_token"]
         revision = hashlib.sha256(token.encode()).hexdigest()
+        source = event.get("kind") == "source"
+        preview = {"kind": "source", "answer": "Semantic Scholar could not complete this check: " + draft["scholar"]["reason"],
+                   "reviews": []} if source else {"kind": "report", "answer": draft["answer"], "reviews": draft["reviews"]}
         item = {"report_id": {"S": draft["run_id"]}, "token": {"S": token},
-                "revision": {"S": revision}, "preview": {"S": json.dumps({
-                    "answer": draft["answer"], "reviews": draft["reviews"]})}}
+                "revision": {"S": revision}, "preview": {"S": json.dumps(preview)}}
         client("dynamodb").put_item(TableName=os.environ["DYNAMO_REPORTS_TABLE"], Item=item)
         return
     event = dict(event)

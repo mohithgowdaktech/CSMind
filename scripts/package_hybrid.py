@@ -43,5 +43,5 @@ if __name__ == "__main__":
     application = list(ROOT.glob("app/**/*.py"))
     package("api", ["-r", str(ROOT / "requirements.txt"), "mangum>=0.19,<1"],
             application + [ROOT / "lambdas/http_api.py", ROOT / "app/workspace.html"])
-    package("workers", ["boto3>=1.40.0,<2", "beautifulsoup4>=4.12,<5"], application + list(ROOT.glob("lambdas/*.py")))
+    package("workers", ["boto3>=1.40.0,<2", "beautifulsoup4>=4.12,<5", "pypdf==7.2.0"], application + list(ROOT.glob("lambdas/*.py")))
     cloudshell_bundle()

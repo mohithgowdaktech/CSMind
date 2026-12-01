@@ -53,6 +53,7 @@ class HybridWorkflow(unittest.TestCase):
               patch.object(vector_store, "nearest", return_value=[PAPER] if cached else []),
               patch.object(vector_store, "index_sources", return_value=1),
               patch.object(showcase.sources, "live", return_value=([NEW], [])) as search,
+              patch("app.services.fulltext.load_paper", return_value=[]), patch("app.services.fulltext.pdf_passages", return_value=[]),
               patch.object(showcase, "save_session"), patch.object(showcase, "save_report") as save,
               patch.object(showcase, "client", return_value=aws), patch("lambdas.workflow.client", return_value=aws),
               patch("lambdas.workflow.get", return_value="report")):
@@ -60,6 +61,13 @@ class HybridWorkflow(unittest.TestCase):
             name = start["Next"]
             for _ in range(24):
                 state = STATE["States"][name]
+                if state["Type"] == "Parallel":
+                    source = state["Branches"][0]
+                    if branch(source["States"][source["StartAt"]], event) != "UseCache":
+                        event = showcase.web_search(event, None)
+                    event["scholar"] = {"status":"checked","papers":[]}
+                    name = STATE["States"][state["Next"]]["Next"]
+                    continue
                 if state["Type"] == "Choice":
                     name = branch(state, event)
                     continue

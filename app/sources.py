@@ -11,10 +11,10 @@ from xml.etree.ElementTree import ParseError
 from app.research import search
 
 
-def fetch(url, params=None):
+def fetch(url, params=None, headers=None):
     if params:
         url += "?" + urlencode(params)
-    request = Request(url, headers={"User-Agent": "CSMind/1.0 (student research tool)"})
+    request = Request(url, headers={"User-Agent": "CSMind/1.0 (student research tool)", **(headers or {})})
     with urlopen(request, timeout=8) as response:
         return json.load(response)
 
@@ -46,11 +46,21 @@ def paper_repositories(paper_id):
     return repos
 
 
-def semantic(topic):
+def semantic(topic, key=None):
     result = fetch("https://api.semanticscholar.org/graph/v1/paper/search", {
-        "query": topic, "limit": 4, "fields": "title,url,abstract"})
-    return [{"title": r["title"], "id": r["url"], "summary": r["abstract"]}
-            for r in result["data"] if r.get("abstract") and r.get("url")]
+        "query": topic, "limit": 4, "fields": "title,url,abstract,externalIds,openAccessPdf"},
+        {"x-api-key": key} if key else {})
+    papers = []
+    for row in result["data"]:
+        if not row.get("url") or not row.get("title"):
+            continue
+        ids = row.get("externalIds") or {}
+        arxiv = ids.get("ArXiv", "")
+        url = "https://arxiv.org/abs/" + arxiv if re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", arxiv) else row["url"]
+        papers.append({"id": url[:500], "title": row["title"][:240], "summary": (row.get("abstract") or "")[:1600],
+                       "doi": (ids.get("DOI") or "").lower()[:200],
+                       "pdf": ((row.get("openAccessPdf") or {}).get("url") or "")[:1500]})
+    return papers
 
 
 def wikipedia(topic):
@@ -61,14 +71,15 @@ def wikipedia(topic):
             for r in result["query"]["search"]]
 
 
-def live(topic):
+def live(topic, *, include_scholar=True):
     results, unavailable = [], []
     with ThreadPoolExecutor(max_workers=3) as pool:
         requests = [
             ("arXiv", pool.submit(scholarly_search, topic)),
-            ("Semantic Scholar", pool.submit(semantic, topic)),
             ("Wikipedia", pool.submit(wikipedia, topic)),
         ]
+        if include_scholar:
+            requests.insert(1, ("Semantic Scholar", pool.submit(semantic, topic)))
         for name, request in requests:
             try:
                 results.extend(request.result()[:4])

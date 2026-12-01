@@ -81,7 +81,7 @@ def result(job_id: UUID, user: str = Depends(owner), trace: bool = False):
                                                      maxResults=8, includeExecutionData=False)
             recent = [{"state": e["stateEnteredEventDetails"]["name"], "phase": "start"}
                       for e in reversed(history["events"]) if "stateEnteredEventDetails" in e]
-        if recent and recent[-1]["state"] == "WaitForReviewer" and recent[-1]["phase"] == "start":
+        if recent and recent[-1]["state"] in {"WaitForReviewer","WaitForScholarDecision"} and recent[-1]["phase"] == "start":
             row = pending_row(user, job_id)
             if "token" in row:
                 return {"status": "awaiting_review", "revision": row["revision"]["S"],
@@ -100,7 +100,7 @@ def pending_row(user, job_id):
 
 
 class HumanReview(BaseModel):
-    action: Literal["approve", "research"]
+    action: Literal["approve", "research", "retry_source", "continue_sources"]
     feedback: str = Field(default="", max_length=1000)
     revision: str = Field(pattern="^[0-9a-f]{64}$")
 
@@ -115,6 +115,9 @@ def review(job_id: UUID, decision: HumanReview, user: str = Depends(owner)):
     row = pending_row(user, job_id)
     if row.get("revision", {}).get("S") != decision.revision or "token" not in row:
         raise HTTPException(409, "This draft is no longer awaiting your decision.")
+    source_review = json.loads(row.get("preview", {}).get("S", "{}")).get("kind") == "source"
+    if source_review != (decision.action in {"retry_source", "continue_sources"}):
+        raise HTTPException(409, "The decision does not match this review.")
     try:
         client("stepfunctions").send_task_success(taskToken=row["token"]["S"],
             output=json.dumps({"action": decision.action, "feedback": feedback, "revision": decision.revision}))

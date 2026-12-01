@@ -90,7 +90,24 @@
       "Type": "Task",
       "Resource": "${ActionsArn}",
       "Next": "EvaluateEvidence",
-      "Retry": [{"ErrorEquals":["ProviderBusy"],"IntervalSeconds":65,"MaxAttempts":1},{"ErrorEquals":["Lambda.TooManyRequestsException","Lambda.ServiceException","ThrottlingException"],"IntervalSeconds":4,"MaxAttempts":2}]
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "ProviderBusy"
+          ],
+          "IntervalSeconds": 65,
+          "MaxAttempts": 1
+        },
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2
+        }
+      ]
     },
     "RetrieveFullTextEvidence": {
       "Type": "Task",
@@ -148,15 +165,65 @@
       "End": true
     },
     "ChooseSource": {
-      "Type": "Choice",
-      "Choices": [
+      "Type": "Parallel",
+      "Branches": [
         {
-          "Variable": "$.route",
-          "StringEquals": "cached",
-          "Next": "RankPassages"
+          "StartAt": "SelectSource",
+          "States": {
+            "SelectSource": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.route",
+                  "StringEquals": "cached",
+                  "Next": "UseCache"
+                }
+              ],
+              "Default": "SearchPublicSources"
+            },
+            "UseCache": {
+              "Type": "Pass",
+              "End": true
+            },
+            "SearchPublicSources": {
+              "Type": "Task",
+              "Resource": "${WebSearchArn}",
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "ProviderBusy"
+                  ],
+                  "IntervalSeconds": 65,
+                  "MaxAttempts": 1,
+                  "BackoffRate": 1
+                },
+                {
+                  "ErrorEquals": [
+                    "Lambda.TooManyRequestsException",
+                    "Lambda.ServiceException",
+                    "ThrottlingException"
+                  ],
+                  "IntervalSeconds": 4,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "CheckScholar",
+          "States": {
+            "CheckScholar": {
+              "Type": "Task",
+              "Resource": "${ScholarArn}",
+              "End": true
+            }
+          }
         }
       ],
-      "Default": "LiveSearch"
+      "Next": "MergeSources"
     },
     "QualityDecision": {
       "Type": "Choice",
@@ -188,27 +255,130 @@
     },
     "InteractiveReview": {
       "Type": "Choice",
-      "Choices": [{"Variable":"$.channel","StringEquals":"workspace","Next":"WaitForReviewer"}],
+      "Choices": [
+        {
+          "Variable": "$.channel",
+          "StringEquals": "workspace",
+          "Next": "WaitForReviewer"
+        }
+      ],
       "Default": "SaveReport"
     },
     "WaitForReviewer": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
       "TimeoutSeconds": 604800,
-      "Parameters": {"FunctionName":"${FinishArn}","Payload":{"draft.$":"$","task_token.$":"$$.Task.Token"}},
+      "Parameters": {
+        "FunctionName": "${FinishArn}",
+        "Payload": {
+          "draft.$": "$",
+          "task_token.$": "$$.Task.Token"
+        }
+      },
       "ResultPath": "$.human",
       "Next": "ReviewDecision"
     },
     "ReviewDecision": {
       "Type": "Choice",
-      "Choices": [{"Variable":"$.human.action","StringEquals":"approve","Next":"SaveReport"}],
+      "Choices": [
+        {
+          "Variable": "$.human.action",
+          "StringEquals": "approve",
+          "Next": "SaveReport"
+        }
+      ],
       "Default": "ResearchUserFeedback"
     },
     "ResearchUserFeedback": {
-      "Type":"Pass",
-      "InputPath":"$.human.feedback",
-      "ResultPath":"$.query",
-      "Next":"LiveSearch"
+      "Type": "Pass",
+      "InputPath": "$.human.feedback",
+      "ResultPath": "$.query",
+      "Next": "LiveSearch"
+    },
+    "MergeSources": {
+      "Type": "Pass",
+      "Parameters": {
+        "merged.$": "States.JsonMerge($[0], $[1], false)"
+      },
+      "OutputPath": "$.merged",
+      "Next": "ScholarStatus"
+    },
+    "ScholarStatus": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.scholar.status",
+          "StringEquals": "checked",
+          "Next": "RankPassages"
+        },
+        {
+          "Variable": "$.scholar.status",
+          "StringEquals": "retry",
+          "Next": "ScholarBackoff"
+        },
+        {
+          "Variable": "$.channel",
+          "StringEquals": "workspace",
+          "Next": "WaitForScholarDecision"
+        }
+      ],
+      "Default": "ScholarUnavailable"
+    },
+    "ScholarUnavailable": {
+      "Type": "Fail",
+      "Error": "ScholarUnavailable",
+      "Cause": "Semantic Scholar check could not complete within the retry budget."
+    },
+    "ScholarBackoff": {
+      "Type": "Wait",
+      "SecondsPath": "$.scholar.delay",
+      "Next": "RetryScholar"
+    },
+    "RetryScholar": {
+      "Type": "Task",
+      "Resource": "${ScholarArn}",
+      "ResultPath": "$.scholarResponse",
+      "Next": "UnwrapScholar"
+    },
+    "UnwrapScholar": {
+      "Type": "Pass",
+      "InputPath": "$.scholarResponse.scholar",
+      "ResultPath": "$.scholar",
+      "Next": "ScholarStatus"
+    },
+    "WaitForScholarDecision": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
+      "TimeoutSeconds": 604800,
+      "Parameters": {
+        "FunctionName": "${FinishArn}",
+        "Payload": {
+          "draft.$": "$",
+          "task_token.$": "$$.Task.Token",
+          "kind": "source"
+        }
+      },
+      "ResultPath": "$.source_decision",
+      "Next": "ScholarDecision"
+    },
+    "ScholarDecision": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.source_decision.action",
+          "StringEquals": "retry_source",
+          "Next": "ResetScholar"
+        }
+      ],
+      "Default": "RankPassages"
+    },
+    "ResetScholar": {
+      "Type": "Pass",
+      "Result": {
+        "attempt": 0
+      },
+      "ResultPath": "$.scholar",
+      "Next": "RetryScholar"
     }
   }
 }

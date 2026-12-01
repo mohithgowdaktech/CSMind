@@ -5,7 +5,9 @@ import os
 import re
 import time
 from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
+from urllib.parse import urlsplit
+from io import BytesIO
 
 from bs4 import BeautifulSoup
 from botocore.exceptions import ClientError
@@ -78,18 +80,27 @@ def retrieve(event, context):
     topic = event["topic"]
     result = {**event, "passages": []}
     application_question = re.search(r"\b(can|could|has|have)\b.*\b(used|use|applied|apply|recognition|detection)\b", topic, re.I)
-    if os.getenv("FULL_TEXT_ENABLED", "true") != "true" or not (COMPARISON.search(topic) or application_question):
+    if os.getenv("FULL_TEXT_ENABLED", "true") != "true" or not (event.get("scholar") or COMPARISON.search(topic) or application_question):
         return result
-    ids = list(dict.fromkeys(m[1] for p in event["papers"] if (m := PAPER.fullmatch(p["id"]))))[:2]
     query = topic + " " + event.get("query", "")
     words = set(re.findall(r"[a-z]{3,}", query.lower()))
     candidates = {}
-    for identifier in ids:
+    readable = [p for p in event["papers"] if PAPER.fullmatch(p["id"]) or safe_pdf(p.get("pdf", ""))]
+    for paper in readable[:2]:
+        match = PAPER.fullmatch(paper["id"])
+        records = []
         try:
-            records = load_paper(identifier)
+            if match:
+                records = load_paper(match[1])
         except (URLError, TimeoutError, ValueError) as exc:
-            result["warnings"] = result["warnings"] + [f"Full text unavailable for {identifier}: {type(exc).__name__}"]
-            continue
+            result["warnings"] = result["warnings"] + [f"HTML unavailable for {paper['id']}: {type(exc).__name__}"]
+        if not records:
+            pdf = "https://arxiv.org/pdf/" + match[1] if match else paper.get("pdf", "")
+            if safe_pdf(pdf):
+                try:
+                    records = pdf_passages(pdf)
+                except (URLError, TimeoutError, ValueError, RuntimeError, OSError) as exc:
+                    result["warnings"] += [f"PDF unavailable for {paper['id']}: {type(exc).__name__}"]
         ranked = sorted(records, key=lambda r: len(words.intersection(re.findall(r"[a-z]{3,}", r["text"].lower()))), reverse=True)
         for record in ranked[:4]:
             key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
@@ -109,6 +120,46 @@ def retrieve(event, context):
                                  filter={"passage": {"$in": list(candidates)}}, returnMetadata=True)
     result["passages"] = [candidates[v["key"]] for v in hits["vectors"] if v["key"] in candidates]
     return result
+
+
+def safe_pdf(url):
+    parts = urlsplit(url)
+    return parts.scheme == "https" and parts.netloc.lower() in {
+        "arxiv.org", "aclanthology.org", "openreview.net", "openaccess.thecvf.com",
+        "proceedings.mlr.press", "papers.nips.cc", "pdfs.semanticscholar.org"}
+
+
+def pdf_passages(url):
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+    bucket = os.environ["S3_REPORTS_BUCKET"]
+    s3 = client("s3")
+    key = "passages/pdf-v1/" + hashlib.sha256(url.encode()).hexdigest() + ".json"
+    try:
+        return json.load(s3.get_object(Bucket=bucket, Key=key)["Body"])
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] not in ("404", "NoSuchKey"):
+            raise
+    class TrustedRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not safe_pdf(newurl):
+                raise ValueError("Unexpected PDF host")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+    with build_opener(TrustedRedirect()).open(Request(url, headers={"User-Agent":"CSMind/1.0"}), timeout=8) as response:
+        data = response.read(8_000_001)
+    if len(data)>8_000_000 or not data.startswith(b"%PDF-"):
+        raise ValueError("Unsupported PDF")
+    records = []
+    try:
+        reader = PdfReader(BytesIO(data))
+        for i, page in enumerate(reader.pages[:20], 1):
+            text = " ".join((page.extract_text() or "").split())[:12000]
+            for start in range(0,len(text),1000):
+                records.append({"url": f"{url}#page={i}", "location": f"Page {i}", "text": text[start:start+1100]})
+    except PyPdfError as exc:
+        raise ValueError("Unreadable PDF") from exc
+    s3.put_object(Bucket=bucket,Key=key,Body=json.dumps(records).encode(),ContentType="application/json")
+    return records
 
 
 def numerical_support(answer, passages, checks):
