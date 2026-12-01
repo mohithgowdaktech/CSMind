@@ -1,6 +1,6 @@
 # CSMind
 
-CSMind answers computer science research questions with cited papers. The student deployment uses Groq for four research roles, Bedrock for embeddings and evaluation, and Step Functions to decide when the answer needs more evidence. [Deploy the hybrid showcase in Sydney](HYBRID.md).
+CSMind answers computer science research questions with cited papers. The student deployment uses Groq for four research roles, MiniLM on Lambda for embeddings, Groq for evaluation, and Step Functions to decide when the answer needs more evidence. [Sydney deployment guide](HYBRID.md). [Model decision and trade-offs](docs/model-decision.md).
 
 ## Hybrid architecture
 
@@ -13,10 +13,10 @@ flowchart TD
     P --> C{Cached evidence sufficient?}
     C -->|Yes| R[RAG Lambda]
     C -->|No| S[Web Search Lambda]
-    S --> I[Titan Embeddings V2 + S3 Vectors]
+    S --> I[MiniLM Lambda + S3 Vectors]
     I --> R
     R --> A[CS Actions Lambda]
-    A --> E[Nova Lite evaluator]
+    A --> E[Groq evaluator]
     E --> Q{Score at least 0.7?}
     Q -->|Yes| D[Save report and audit to S3 + DynamoDB]
     Q -->|First low score| S

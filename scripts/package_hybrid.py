@@ -30,13 +30,16 @@ def cloudshell_bundle():
     destination = OUTPUT / "csmind-hybrid.zip"
     with ZipFile(destination, "w", ZIP_DEFLATED) as bundle:
         for name in ("hybrid.yaml", "HYBRID.md", "stepfunctions/hybrid_research.json",
-                     "scripts/hybrid_demo.py", ".build/hybrid-api.zip", ".build/hybrid-workers.zip"):
+                     "scripts/hybrid_demo.py", ".build/hybrid-api.zip", ".build/hybrid-workers.zip",
+                     ".build/hybrid-minilm.zip", "docs/model-decision.md"):
             bundle.write(ROOT / name, name)
     print(destination)
 
 
 if __name__ == "__main__":
     OUTPUT.mkdir(exist_ok=True)
+    from package_minilm import build
+    build()
     application = list(ROOT.glob("app/**/*.py"))
     package("api", ["-r", str(ROOT / "requirements.txt"), "mangum>=0.19,<1"],
             application + [ROOT / "lambdas/http_api.py", ROOT / "app/workspace.html"])

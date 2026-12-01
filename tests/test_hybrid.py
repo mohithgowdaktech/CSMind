@@ -32,26 +32,24 @@ def branch(state, event):
 class HybridWorkflow(unittest.TestCase):
     def run_research(self, scores, cached):
         reviews = iter(scores)
-        def reason(instruction, data, limit):
-            if "Plan the research" in instruction:
+        def reason(instruction, data, limit, **options):
+            if "Judge relevance" in instruction:
+                return json.dumps({"score": next(reviews), "reason": "test review", "query": "measured peak memory"}), {"inputTokens": 40}
+            if "Classify the supplied records" in instruction:
                 return '{"route":"cached","query":"attention","reason":"check corpus"}', {}
             if "scholarly search" in instruction:
                 return data["gap"], {}
             if "Select up to five" in instruction:
                 return "[1,2]", {}
             return "Sources " + " ".join(p["id"] for p in data["sources"]), {}
-        def judge(model, instruction, data, limit):
-            self.assertEqual(model, "nova")
-            return json.dumps({"score": next(reviews), "reason": "test review", "query": "measured peak memory"}), {"inputTokens": 40}
         event = {"run_id": "test", "topic": "efficient attention", "channel": "api"}
         from app.services.fulltext import retrieve
         handlers = {"Evidence": retrieve, "Supervisor": showcase.supervisor, "Rag": showcase.rag, "WebSearch": showcase.web_search,
                     "Actions": showcase.draft, "Evaluator": showcase.evaluate, "Finish": showcase.finish}
         aws = MagicMock()
-        with (patch.dict(os.environ, EVALUATOR_MODEL_ID="nova", S3_REPORTS_BUCKET="reports",
+        with (patch.dict(os.environ, S3_REPORTS_BUCKET="reports",
                          DYNAMO_PAPERS_TABLE="papers", DYNAMO_REPORTS_TABLE="reports"),
               patch.object(reasoning, "reason", side_effect=reason),
-              patch.object(reasoning, "converse", side_effect=judge),
               patch.object(vector_store, "nearest", return_value=[PAPER] if cached else []),
               patch.object(vector_store, "index_sources", return_value=1),
               patch.object(showcase.sources, "live", return_value=([NEW], [])) as search,
@@ -95,7 +93,7 @@ class HybridWorkflow(unittest.TestCase):
         self.assertEqual(self.run_research([0.3, 0.5], False)["status"], "review_required")
 
     def test_missing_citations_override_high_score(self):
-        with (patch.dict(os.environ, EVALUATOR_MODEL_ID="nova"), patch.object(reasoning, "converse",
+        with (patch.object(reasoning, "reason",
                 return_value=('{"score":1,"reason":"ok","query":"evidence"}', {}))):
             event = showcase.evaluate({"papers": [PAPER], "topic": "t", "answer": "Unsupported",
                                        "run_id": "job", "attempt": 1, "usage": []}, None)
@@ -103,6 +101,20 @@ class HybridWorkflow(unittest.TestCase):
 
 
 class Providers(unittest.TestCase):
+    def test_minilm_invocation_preserves_batch_order_and_checks_shape(self):
+        service = MagicMock()
+        vectors = [[0.1] * 384, [0.2] * 384]
+        with (patch.dict(os.environ, EMBEDDING_FUNCTION="minilm"),
+              patch.object(vector_store, "client", return_value=service)):
+            service.invoke.return_value = {"Payload": BytesIO(json.dumps(vectors).encode())}
+            self.assertEqual(vector_store.embeddings(["query", "passage"]), vectors)
+            request = service.invoke.call_args.kwargs
+            self.assertEqual(request["FunctionName"], "minilm")
+            self.assertEqual(json.loads(request["Payload"]), {"texts": ["query", "passage"]})
+            service.invoke.return_value = {"Payload": BytesIO(b"[[1]]")}
+            with self.assertRaises(ValueError):
+                vector_store.embedding("query")
+
     def test_groq_reads_secret_and_normalizes_response(self):
         aws = MagicMock()
         aws.get_parameter.return_value = {"Parameter": {"Value": "test-only"}}
@@ -135,8 +147,8 @@ class Providers(unittest.TestCase):
         key = hashlib.sha256(PAPER["id"].encode()).hexdigest()
         service.get_vectors.return_value = {"vectors": [{"key": key}]}
         with (patch.dict(os.environ, VECTOR_INDEX_ARN="index"), patch.object(vector_store, "client", return_value=service),
-              patch.object(vector_store, "embedding", return_value=[0.1] * 256) as embed):
+              patch.object(vector_store, "embeddings", return_value=[[0.1] * 384]) as embed):
             self.assertEqual(vector_store.index_sources([PAPER, NEW, NEW]), 1)
             self.assertEqual(vector_store.index_sources([PAPER]), 0)
-            embed.assert_called_once_with(NEW["title"] + "\n" + NEW["summary"])
+            embed.assert_called_once_with([NEW["title"] + "\n" + NEW["summary"]])
             self.assertEqual(service.put_vectors.call_args.kwargs["vectors"][0]["metadata"], NEW)

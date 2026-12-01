@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from botocore.exceptions import ClientError
 
 from app.services.aws import client
-from app.services.vector_store import embedding
+from app.services.vector_store import embedding, embeddings
 
 COMPARISON = re.compile(r"compar|benchmark|versus|\bvs\b|accuracy|latency|throughput|peak|memory|speedup|how much|outperform|faster|lower|higher|best.perform", re.I)
 PAPER = re.compile(r"https?://(?:www\.)?arxiv\.org/abs/(\d{4}\.\d{4,5}(?:v\d+)?)")
@@ -98,8 +98,10 @@ def retrieve(event, context):
     vectors = client("s3vectors")
     arn = os.environ["PASSAGE_INDEX_ARN"]
     stored = {v["key"] for v in vectors.get_vectors(indexArn=arn, keys=list(candidates))["vectors"]}
-    batch = [{"key": k, "metadata": {"passage": k, **r}, "data": {"float32": embedding(r["text"])}}
-             for k, r in candidates.items() if k not in stored]
+    missing = [(k, r) for k, r in candidates.items() if k not in stored]
+    encoded = embeddings([r["text"] for _, r in missing])
+    batch = [{"key": k, "metadata": {"passage": k, **r}, "data": {"float32": vector}}
+             for (k, r), vector in zip(missing, encoded, strict=True)]
     if batch:
         vectors.put_vectors(indexArn=arn, vectors=batch)
     hits = vectors.query_vectors(indexArn=arn, queryVector={"float32": embedding(query)}, topK=min(4,len(candidates)),

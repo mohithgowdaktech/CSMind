@@ -5,11 +5,21 @@ import os
 from app.services.aws import client
 
 
+def embeddings(texts):
+    if not texts:
+        return []
+    result = client("lambda").invoke(FunctionName=os.environ["EMBEDDING_FUNCTION"],
+                                     Payload=json.dumps({"texts": texts}).encode())
+    if result.get("FunctionError"):
+        raise RuntimeError("MiniLM inference failed")
+    vectors = json.load(result["Payload"])
+    if len(vectors) != len(texts) or any(len(v) != 384 for v in vectors):
+        raise ValueError("MiniLM returned unexpected vector dimensions")
+    return vectors
+
+
 def embedding(text):
-    result = client("bedrock-runtime").invoke_model(
-        modelId=os.environ["BEDROCK_EMBED_MODEL"], contentType="application/json",
-        body=json.dumps({"inputText": text, "dimensions": 256, "normalize": True}))
-    return json.load(result["body"])["embedding"]
+    return embeddings([text])[0]
 
 
 def index_sources(papers):
@@ -22,11 +32,11 @@ def index_sources(papers):
     existing = service.get_vectors(indexArn=arn, keys=list(records))["vectors"]
     for v in existing:
         records.pop(v["key"], None)
-    batch = []
-    for key, paper in records.items():
-        metadata = {k: paper[k][:n] for k, n in [("id", 500), ("title", 240), ("summary", 1600)]}
-        vector = embedding(metadata["title"] + "\n" + metadata["summary"])
-        batch.append({"key": key, "data": {"float32": vector}, "metadata": metadata})
+    missing = {key: {k: paper[k][:n] for k, n in [("id", 500), ("title", 240), ("summary", 1600)]}
+               for key, paper in records.items()}
+    vectors = embeddings([p["title"] + "\n" + p["summary"] for p in missing.values()]) if missing else []
+    batch = [{"key": key, "data": {"float32": v}, "metadata": metadata}
+             for (key, metadata), v in zip(missing.items(), vectors, strict=True)]
     if batch:
         service.put_vectors(indexArn=arn, vectors=batch)
     return len(batch)

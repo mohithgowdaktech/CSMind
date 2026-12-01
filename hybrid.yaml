@@ -37,6 +37,15 @@ Resources:
       DistanceMetric: cosine
       DataType: float32
       MetadataConfiguration: {NonFilterableMetadataKeys: [summary, title, id]}
+  PaperIndexMiniLM:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketArn: !GetAtt VectorBucket.VectorBucketArn
+      IndexName: paper-abstracts-minilm-v1
+      Dimension: 384
+      DistanceMetric: cosine
+      DataType: float32
+      MetadataConfiguration: {NonFilterableMetadataKeys: [summary, title, id]}
   ReportsBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -51,22 +60,43 @@ Resources:
       DistanceMetric: cosine
       DataType: float32
       MetadataConfiguration: {NonFilterableMetadataKeys: [url, location, text]}
+  PassageIndexMiniLM:
+    Type: AWS::S3Vectors::Index
+    Properties:
+      VectorBucketArn: !GetAtt VectorBucket.VectorBucketArn
+      IndexName: full-text-passages-minilm-v1
+      Dimension: 384
+      DistanceMetric: cosine
+      DataType: float32
+      MetadataConfiguration: {NonFilterableMetadataKeys: [url, location, text]}
+  MiniLM:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .build/hybrid-minilm.zip
+      Handler: lambdas.minilm.handler
+      MemorySize: 1024
+      Environment:
+        Variables:
+          TOKENIZERS_PARALLELISM: 'false'
+  MiniLMLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: !Sub '/aws/lambda/${MiniLM}', RetentionInDays: 7}
   Evidence:
     Type: AWS::Serverless::Function
     Properties:
       Handler: app.services.fulltext.retrieve
       Environment:
         Variables:
-          PASSAGE_INDEX_ARN: !Ref PassageIndex
+          PASSAGE_INDEX_ARN: !Ref PassageIndexMiniLM
           FULL_TEXT_ENABLED: !Ref FullTextEnabled
           S3_REPORTS_BUCKET: !Ref ReportsBucket
-          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+          EMBEDDING_FUNCTION: !Ref MiniLM
       Policies:
         - Statement:
             - {Effect: Allow, Action: 's3:ListBucket', Resource: !GetAtt ReportsBucket.Arn}
             - {Effect: Allow, Action: ['s3:GetObject','s3:PutObject'], Resource: !Sub '${ReportsBucket.Arn}/passages/*'}
-            - {Effect: Allow, Action: ['s3vectors:GetVectors','s3vectors:PutVectors','s3vectors:QueryVectors'], Resource: !Ref PassageIndex}
-            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors','s3vectors:PutVectors','s3vectors:QueryVectors'], Resource: !Ref PassageIndexMiniLM}
+            - {Effect: Allow, Action: 'lambda:InvokeFunction', Resource: !GetAtt MiniLM.Arn}
   EvidenceLogs:
     Type: AWS::Logs::LogGroup
     Properties: {LogGroupName: !Sub '/aws/lambda/${Evidence}', RetentionInDays: 7}
@@ -147,14 +177,14 @@ Resources:
           GROQ_MODEL: !Ref GroqModel
           GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
           BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
-          VECTOR_INDEX_ARN: !Ref PaperIndex
-          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+          VECTOR_INDEX_ARN: !Ref PaperIndexMiniLM
+          EMBEDDING_FUNCTION: !Ref MiniLM
           DYNAMO_SESSIONS_TABLE: !Ref Sessions
       Policies:
         - Statement:
             - !If [UseGroq, {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}, {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}]
-            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
-            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:QueryVectors'], Resource: !Ref PaperIndex}
+            - {Effect: Allow, Action: 'lambda:InvokeFunction', Resource: !GetAtt MiniLM.Arn}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:QueryVectors'], Resource: !Ref PaperIndexMiniLM}
             - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: !GetAtt Sessions.Arn}
   WebSearch:
     Type: AWS::Serverless::Function
@@ -166,14 +196,14 @@ Resources:
           GROQ_MODEL: !Ref GroqModel
           GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
           BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
-          VECTOR_INDEX_ARN: !Ref PaperIndex
-          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+          VECTOR_INDEX_ARN: !Ref PaperIndexMiniLM
+          EMBEDDING_FUNCTION: !Ref MiniLM
           DYNAMO_PAPERS_TABLE: !Ref Papers
       Policies:
         - Statement:
             - !If [UseGroq, {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}, {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}]
-            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
-            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:PutVectors'], Resource: !Ref PaperIndex}
+            - {Effect: Allow, Action: 'lambda:InvokeFunction', Resource: !GetAtt MiniLM.Arn}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:PutVectors'], Resource: !Ref PaperIndexMiniLM}
             - {Effect: Allow, Action: 'dynamodb:PutItem', Resource: !GetAtt Papers.Arn}
   Rag:
     Type: AWS::Serverless::Function
@@ -185,13 +215,13 @@ Resources:
           GROQ_MODEL: !Ref GroqModel
           GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
           BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
-          VECTOR_INDEX_ARN: !Ref PaperIndex
-          BEDROCK_EMBED_MODEL: amazon.titan-embed-text-v2:0
+          VECTOR_INDEX_ARN: !Ref PaperIndexMiniLM
+          EMBEDDING_FUNCTION: !Ref MiniLM
       Policies:
         - Statement:
             - !If [UseGroq, {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}, {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}]
-            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/amazon.titan-embed-text-v2:0'}
-            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:QueryVectors'], Resource: !Ref PaperIndex}
+            - {Effect: Allow, Action: 'lambda:InvokeFunction', Resource: !GetAtt MiniLM.Arn}
+            - {Effect: Allow, Action: ['s3vectors:GetVectors', 's3vectors:QueryVectors'], Resource: !Ref PaperIndexMiniLM}
   Actions:
     Type: AWS::Serverless::Function
     Properties:
@@ -211,10 +241,12 @@ Resources:
       Handler: lambdas.showcase.evaluate
       Environment:
         Variables:
-          EVALUATOR_MODEL_ID: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
+          LLM_BACKEND: groq
+          GROQ_MODEL: !Ref GroqModel
+          GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
       Policies:
         - Statement:
-            - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}
+            - {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}
   Finish:
     Type: AWS::Serverless::Function
     Properties:
@@ -293,4 +325,4 @@ Outputs:
   UserPool: {Value: !Ref Pool}
   ClientId: {Value: !Ref PoolClient}
   ReportsBucketName: {Value: !Ref ReportsBucket}
-  IndexArn: {Value: !Ref PaperIndex}
+  IndexArn: {Value: !Ref PaperIndexMiniLM}
