@@ -16,6 +16,15 @@ The reasoning backend applies to the supervisor, Web Search, RAG and CS Actions.
 
 [Model decision and trade-offs](docs/model-decision.md)
 
+## Release the Sydney trial from GitHub
+
+1. Open a pull request against `main`. **Test and build CSMind** runs the Python tests and builds the three Linux Lambda archives.
+2. Merge the pull request. GitHub builds the merged commit and retains its release archives for seven days. The live trial continues serving its current version.
+3. When the main build succeeds, open **Actions → Deploy Sydney trial → Run workflow**, select `main`, and click **Run workflow**. The release uses the successful main build for the selected commit. If its artifacts have expired, rerun that commit's main build first.
+4. Check the deployment job for the commit SHA and workspace URL. It updates the existing CloudFormation stack, waits for completion, and checks the public landing page. Signed-in research can be tested separately.
+
+The deployment uses GitHub OIDC and the AWS role defined in [github-deploy.yaml](infrastructure/github-deploy.yaml). Runtime credentials stay in AWS Parameter Store. The deployment role can update existing application code and the research state machine. Changes that provision new AWS resources may require separate IAM provisioning. To roll back a release, revert its change on `main`, let the build pass, and deploy the resulting commit.
+
 ## Deploy from AWS CloudShell
 
 Use a Sydney AWS session with permissions to create the resources in [hybrid.yaml](hybrid.yaml), pass the generated IAM roles and deploy Lambda packages. The evaluator requires a Groq API key. The template reads a standard SSM SecureString through its Lambda role using the default SSM encryption key.

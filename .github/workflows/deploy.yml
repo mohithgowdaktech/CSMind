@@ -1,0 +1,53 @@
+name: Deploy Sydney trial
+on: workflow_dispatch
+
+permissions: {}
+concurrency:
+  group: csmind-sydney-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find the successful main build for this commit
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs" \
+            -f branch=main -f event=push -f status=success -f head_sha="$GITHUB_SHA" \
+            --jq '.workflow_runs[0].id // empty')
+          if [[ -z "$run_id" ]]; then
+            echo "::error::Wait for Test and build CSMind to succeed for $GITHUB_SHA, then run Deploy again."
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: trial-${{ github.sha }}
+          run-id: ${{ steps.build.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: .build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'boto3>=1.40,<2'
+      - uses: aws-actions/configure-aws-credentials@v6.3.1
+        with:
+          aws-region: ap-southeast-2
+          role-to-assume: arn:aws:iam::620176731280:role/csmind-github-trial-deploy
+          role-session-name: csmind-${{ github.run_id }}
+          allowed-account-ids: '620176731280'
+      - name: Deploy the tested artifacts and check the workspace
+        run: python scripts/deploy_trial.py

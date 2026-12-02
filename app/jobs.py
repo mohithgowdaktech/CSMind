@@ -66,13 +66,7 @@ def result(job_id: UUID, user: str = Depends(owner), trace: bool = False):
     if trace:
         history = service.get_paginator("get_execution_history").paginate(
             executionArn=execution_arn, includeExecutionData=False, maxResults=1000)
-        steps = []
-        for page in history:
-            for event in page["events"]:
-                for field, phase in (("stateEnteredEventDetails", "start"), ("stateExitedEventDetails", "end")):
-                    if field in event:
-                        steps.append({"state": event[field]["name"], "phase": phase,
-                                      "time": event["timestamp"].isoformat()})
+        steps = execution_steps(event for page in history for event in page["events"])
         progress["steps"] = steps
     if execution["status"] == "RUNNING":
         recent = steps if trace else []
@@ -89,8 +83,56 @@ def result(job_id: UUID, user: str = Depends(owner), trace: bool = False):
     if execution["status"] != "SUCCEEDED":
         return {"status": execution["status"], **progress}
     output = json.loads(execution["output"])
-    report = client("s3").get_object(Bucket=os.environ["S3_REPORTS_BUCKET"], Key=output.pop("report_key"))
+    storage = client("s3")
+    bucket = os.environ["S3_REPORTS_BUCKET"]
+    report = storage.get_object(Bucket=bucket, Key=output.pop("report_key"))
+    if trace and output.get("audit_key"):
+        from botocore.exceptions import ClientError
+        try:
+            audit = json.load(storage.get_object(Bucket=bucket, Key=output["audit_key"])["Body"])
+            output["papers"] = [{"title": p["title"], "id": p["id"]} for p in audit.get("papers", [])]
+            output["passages"] = audit.get("passages", [])
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] not in {"NoSuchKey", "404"}:
+                raise
     return {**output, **progress, "answer": report["Body"].read().decode()}
+
+
+def execution_steps(events):
+    """Collapse service events to state visits, retaining fork and join dependencies."""
+    lineage = {}
+    parallel_leaves = {}
+    steps = []
+    for event in events:
+        event_id = event["id"]
+        parents, scope = lineage.get(event.get("previousEventId"), ((), ()))
+        entered = event.get("stateEnteredEventDetails")
+        exited = event.get("stateExitedEventDetails")
+        if entered:
+            steps.append({"state": entered["name"], "phase": "start", "id": event_id,
+                          "after": list(parents), "time": event["timestamp"].isoformat()})
+            if scope:
+                leaves = parallel_leaves[scope[-1]]
+                leaves.difference_update(parents)
+                leaves.add(event_id)
+            parents = (event_id,)
+            if event["type"] == "ParallelStateEntered":
+                scope = (*scope, event_id)
+                parallel_leaves[event_id] = set()
+        elif exited:
+            if event["type"] == "ParallelStateExited" and scope:
+                visit = scope[-1]
+                parents = tuple(sorted(parallel_leaves.pop(visit))) or (visit,)
+                scope = scope[:-1]
+                if scope:
+                    parallel_leaves[scope[-1]].discard(visit)
+                    parallel_leaves[scope[-1]].update(parents)
+            else:
+                visit = parents[0] if parents else None
+            steps.append({"state": exited["name"], "phase": "end", "id": visit,
+                          "time": event["timestamp"].isoformat()})
+        lineage[event_id] = parents, scope
+    return steps
 
 
 def pending_row(user, job_id):
