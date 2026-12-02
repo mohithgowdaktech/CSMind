@@ -42,7 +42,7 @@ main{padding-top:32px}h1{font-weight:660}.query{border:1px solid #d1d1d6;border-
 <button type="button" role="tab" id="tab-reviews" aria-controls="reviews">Quality checks</button></div>
 <div class="output-pane" role="tabpanel" id="answer" aria-labelledby="tab-answer"></div>
 <div class="output-pane" role="tabpanel" id="evidence" aria-labelledby="tab-evidence"></div>
-<div class="output-pane" role="tabpanel" id="reviews" aria-labelledby="tab-reviews"></div><form id="humanReview" hidden><h2>Review this draft</h2><label for="feedback">Your opinion or evidence to investigate</label><br><textarea id="feedback" maxlength="1000" rows="3"></textarea><br><button value="approve">Approve and save</button> <button value="research">Research again</button></form></section></main>
+<div class="output-pane" role="tabpanel" id="reviews" aria-labelledby="tab-reviews"></div><form id="humanReview" hidden><h2>Review this draft</h2><p id="reviewDeadline"></p><label for="feedback">Your opinion or evidence to investigate</label><br><textarea id="feedback" maxlength="1000" rows="3"></textarea><br><button value="approve">Approve and save</button> <button value="research">Revise with feedback</button></form></section></main>
 <dialog id="login"><form id="credentials"><h2>Sign in to CSMind</h2><label>Email<input id="email" type="email" autocomplete="username" required></label><label id="passLabel">Password<input id="password" type="password" autocomplete="current-password" required></label><p id="authError" role="alert"></p><div class="between"><button type="button" id="cancel">Cancel</button><button class="primary">Continue</button></div></form></dialog>
 <script>
 'use strict';
@@ -98,7 +98,7 @@ function drawExecution(events,status){
      }
    });
  }
- const stopped=['FAILED','TIMED_OUT','ABORTED'].includes(status);
+ const stopped=['FAILED','TIMED_OUT','ABORTED','review_expired'].includes(status);
  for(const node of visits.values()){
    const state=node.done?'Completed':stopped?'Stopped':status==='awaiting_review'?'Waiting':'Active';
    const g=svg('g',{class:'trace-node '+(node.done?'done':stopped?'stopped':'active'),transform:'translate('+(node.x-card/2)+' '+node.y+')'},graph);
@@ -112,20 +112,30 @@ function draw(events,status){
  drawExecution(events,status);
  events=events.map(e=>e.state==='SearchPublicSources'?{...e,state:'LiveSearch'}:e);
  const starts=events.filter(e=>e.phase==='start'),last=starts.at(-1),active=events.at(-1);
- const failure=['FAILED','TIMED_OUT','ABORTED'].includes(status);
+ const failure=['FAILED','TIMED_OUT','ABORTED','review_expired'].includes(status);
  el('outcome').textContent=status==='human_approved'?'Approved and saved':status==='ready'?'Report delivered':status==='awaiting_review'?'Awaiting your decision':'Save report';
  for(const k of Object.keys(stages)){const latest=events.filter(e=>e.state===k).at(-1);el(k).setAttribute('class','node '+(!latest?'':failure&&latest===active?'failed':latest.phase==='end'?'done':'active'))}
  const walked=starts.map(e=>e.state).filter(k=>stages[k]||k==='SaveReport');
  for(const [a,b] of paths){el(a+b).classList.toggle('traversed',walked.some((n,i)=>n===b&&walked[i-1]===a))}
  const attempt=starts.some(e=>e.state==='RetryWithEvidenceGap')?2:1;
- el('attempt').textContent=last?'Attempt '+attempt:'—';el('status').textContent=status==='RUNNING'?(stages[last?.state]?.[2]||extra[last?.state]||last?.state||'Starting'):({ready:'Report ready',awaiting_review:'Awaiting your decision',human_approved:'Saved with your approval',review_required:'Review required',IDLE:'Standby'}[status]||status);
+ el('attempt').textContent=last?'Attempt '+attempt:'—';el('status').textContent=status==='RUNNING'?(stages[last?.state]?.[2]||extra[last?.state]||last?.state||'Starting'):({ready:'Report ready',awaiting_review:'Awaiting your decision',human_approved:'Saved with your approval',review_expired:'Review expired after one hour',review_required:'Review required',IDLE:'Standby'}[status]||status);
  el('log').replaceChildren();
  for(const e of [...starts].reverse()){let row=document.createElement('div');row.className='entry';let t=document.createElement('time');t.textContent=new Date(e.time).toLocaleTimeString([], {hour12:false});let b=document.createElement('b');b.textContent=stages[e.state]?.[2]||extra[e.state]||e.state;row.append(t,b);el('log').append(row)}
  if(!last)el('log').textContent='Events appear when the run starts.';
  el('detail').textContent=last?(live()?'Live execution':'Simulated execution')+' · '+el('status').textContent:'Explore an example run with an evidence retry.';
 }
-let revision='';
-function report(result){revision=result.revision||'';const source=result.kind==='source',form=el('humanReview');form.querySelector('h2').textContent=source?'Crossref unavailable':'Review this draft';const buttons=form.querySelectorAll('button');buttons[0].value=source?'retry_source':'approve';buttons[0].textContent=source?'Retry Crossref':'Approve and save';buttons[1].value=source?'continue_sources':'research';buttons[1].textContent=source?'Continue with available evidence':'Research again';el('humanReview').hidden=!revision;el('report').hidden=false;renderOutput(result)}
+let revision='',reviewTimer;
+function report(result){
+ clearTimeout(reviewTimer);
+ const deadline=Date.parse(result.expires_at);
+ el('reviewDeadline').textContent=Number.isFinite(deadline)?'Respond by '+new Date(deadline).toLocaleString()+'. Then this run closes automatically.':'';
+ if(result.revision && Number.isFinite(deadline)){
+   const currentJob=jobUrl,currentRevision=result.revision;
+   reviewTimer=setTimeout(()=>{
+     if(currentJob && jobUrl===currentJob && revision===currentRevision && !busy)el('ask').requestSubmit();
+   },Math.max(3000,deadline-Date.now()+1000));
+ }
+ revision=result.revision||'';const source=result.kind==='source',form=el('humanReview');form.querySelector('h2').textContent=source?'Crossref unavailable':'Review this draft';const buttons=form.querySelectorAll('button');buttons[0].value=source?'retry_source':'approve';buttons[0].textContent=source?'Retry Crossref':'Approve and save';buttons[1].value=source?'continue_sources':'research';buttons[1].textContent=source?'Continue with available evidence':'Revise with feedback';el('humanReview').hidden=!revision;el('report').hidden=false;renderOutput(result)}
 const tabs=[...document.querySelectorAll('[role="tab"]')];
 function selectTab(tab){
  for(const item of tabs){const selected=item===tab;item.setAttribute('aria-selected',String(selected));item.tabIndex=selected?0:-1;el(item.getAttribute('aria-controls')).hidden=!selected}
@@ -155,7 +165,17 @@ function renderOutput(result){
  for(const [url,title] of sources){const card=append(evidence,'article','');card.className='source-card';append(card,'small',cited.has(url)?'Cited in answer':'Retrieved source');const h=append(card,'h3','');link(h,url,title)}
  for(const passage of result.passages||[]){const card=append(evidence,'article','');card.className='source-card';append(card,'small','Retrieved passage');const h=append(card,'h3','');link(h,passage.url,passage.location||'Full text');append(card,'blockquote',passage.text)}
  if(!evidence.children.length)append(evidence,'p','No source links are available for this result.');
- (result.reviews||[]).forEach((r,i)=>{append(checks,'h3','Attempt '+(i+1)+' / '+Number(r.score).toFixed(2));append(checks,'p',r.reason)});
+ (result.reviews||[]).forEach((r,i)=>{
+   append(checks,'h3','Attempt '+(i+1)+' / '+Number(r.score).toFixed(2));
+   if(r.report_remark)append(checks,'blockquote',r.report_remark);
+   if(r.source_remark)append(checks,'blockquote',r.source_remark);
+   append(checks,'p',r.reason);
+   if(r.source_check){
+     const s=r.source_check, attempts=s.attempt?' after '+s.attempt+(s.attempt===1?' attempt':' attempts'):'';
+     const detail=s.status==='checked'&&Number.isInteger(s.count)?s.count+' results':s.reason||s.status;
+     append(checks,'p',(s.provider||'Source check')+' · '+detail+attempts);
+   }
+ });
  for(const warning of result.warnings||[])append(checks,'p',warning);
  if(!checks.children.length)append(checks,'p','Evaluation has not run yet.');
  selectTab(tabs[0]);
@@ -170,7 +190,7 @@ el('demo').onclick=()=>{location.hash='workspace';route();if(!live()&&!busy)el('
 
 async function json(url,opts){const r=await fetch(url,opts);const b=await r.json();if(!r.ok)throw Error(b.message||b.detail||'Request failed ('+r.status+')');return b}
 async function authCall(action,data){return json('https://cognito-idp.'+config.region+'.amazonaws.com/',{method:'POST',headers:{'Content-Type':'application/x-amz-json-1.1','X-Amz-Target':'AWSCognitoIdentityProviderService.'+action},body:JSON.stringify(data)})}
-function reset(){sequence++;busy=false;jobUrl='';el('report').hidden=true;message('');draw([],'IDLE');controls()}
+function reset(){clearTimeout(reviewTimer);revision='';sequence++;busy=false;jobUrl='';el('report').hidden=true;message('');draw([],'IDLE');controls()}
 el('auth').onclick=()=>{if(live()){token='';reset();return}challenge=null;el('password').value='';el('passLabel').firstChild.textContent='Password';el('authError').textContent='';el('login').showModal()};
 el('cancel').onclick=()=>el('login').close();
 el('credentials').onsubmit=async e=>{e.preventDefault();try{const user=el('email').value,pass=el('password').value;const r=challenge?await authCall('RespondToAuthChallenge',{ClientId:config.clientId,Session:challenge.Session,ChallengeName:'NEW_PASSWORD_REQUIRED',ChallengeResponses:{USERNAME:challenge.ChallengeParameters?.USER_ID_FOR_SRP||user,NEW_PASSWORD:pass}}):await authCall('InitiateAuth',{ClientId:config.clientId,AuthFlow:'USER_PASSWORD_AUTH',AuthParameters:{USERNAME:user,PASSWORD:pass}});el('password').value='';if(r.ChallengeName==='NEW_PASSWORD_REQUIRED'){challenge=r;el('passLabel').firstChild.textContent='Choose a permanent password';return}if(!r.AuthenticationResult)throw Error('Additional Cognito sign-in challenge required');if(!location.hash.startsWith('#/jobs/'))location.hash='workspace';token=r.AuthenticationResult.IdToken;el('login').close();reset();if(/^#\/jobs\/[0-9a-f-]{36}$/.test(location.hash)){jobUrl=location.hash.slice(1);controls();el('ask').requestSubmit();return}el('detail').textContent='Enter a research question to start a live AWS execution.'}catch(err){el('authError').textContent=err.message}};
@@ -180,7 +200,7 @@ controls();
 el('humanReview').onsubmit=async e=>{
  e.preventDefault();if(busy)return;
  const action=e.submitter.value, feedback=el('feedback').value.trim();
- if(action==='research'&&!feedback){message('Describe what you want the next search to investigate.');el('feedback').focus();return}
+ if(action==='research'&&!feedback){message('Describe what you want changed in the report.');el('feedback').focus();return}
  busy=true;controls();
  try{await json(jobUrl+'/review',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,feedback,revision})});
  el('feedback').value='';el('humanReview').hidden=true;await sleep(1000);busy=false;el('ask').requestSubmit()}

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+from datetime import datetime, timezone
 from functools import lru_cache
 from uuid import UUID, uuid4
 from typing import Literal
@@ -83,6 +84,8 @@ def result(job_id: UUID, user: str = Depends(owner), trace: bool = False):
     if execution["status"] != "SUCCEEDED":
         return {"status": execution["status"], **progress}
     output = json.loads(execution["output"])
+    if output.get("status") == "review_expired":
+        return {"status": "review_expired", **progress}
     storage = client("s3")
     bucket = os.environ["S3_REPORTS_BUCKET"]
     report = storage.get_object(Bucket=bucket, Key=output.pop("report_key"))
@@ -153,11 +156,14 @@ def review(job_id: UUID, decision: HumanReview, user: str = Depends(owner)):
     from app.services.aws import client
     feedback = decision.feedback.strip()
     if decision.action == "research" and not feedback:
-        raise HTTPException(422, "Describe what the next search should investigate.")
+        raise HTTPException(422, "Describe what you want changed in the report.")
     row = pending_row(user, job_id)
     if row.get("revision", {}).get("S") != decision.revision or "token" not in row:
         raise HTTPException(409, "This draft is no longer awaiting your decision.")
-    source_review = json.loads(row.get("preview", {}).get("S", "{}")).get("kind") == "source"
+    preview = json.loads(row.get("preview", {}).get("S", "{}"))
+    if preview.get("expires_at") and datetime.now(timezone.utc) >= datetime.fromisoformat(preview["expires_at"]):
+        raise HTTPException(409, "The one-hour review window has expired.")
+    source_review = preview.get("kind") == "source"
     if source_review != (decision.action in {"retry_source", "continue_sources"}):
         raise HTTPException(409, "The decision does not match this review.")
     try:

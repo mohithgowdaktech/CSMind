@@ -11,6 +11,23 @@ from app import jobs
 
 
 class CloudJobs(unittest.TestCase):
+    def test_expired_review_has_no_report_to_load(self):
+        service = MagicMock()
+        service.describe_execution.return_value = {"status": "SUCCEEDED", "output": '{"status":"review_expired"}'}
+        with patch.dict(os.environ, SFN_WORKFLOW_ARN="workflow"), patch("app.services.aws.client", return_value=service):
+            self.assertEqual(jobs.result(UUID(int=1), "user"), {"status":"review_expired"})
+        service.get_object.assert_not_called()
+
+    def test_late_approval_cannot_resume_a_task_during_timeout_cleanup(self):
+        revision = "d" * 64
+        row = {"revision": {"S": revision}, "token": {"S": "pending"},
+               "preview": {"S": '{"kind":"report","expires_at":"2000-01-01T00:00:00+00:00"}'}}
+        with patch.object(jobs, "pending_row", return_value=row), patch("app.services.aws.client") as client:
+            with self.assertRaises(HTTPException) as error:
+                jobs.review(UUID(int=1), jobs.HumanReview(action="approve", revision=revision), "user")
+        self.assertEqual(error.exception.status_code, 409)
+        client.assert_not_called()
+
     def test_completed_workspace_job_exposes_passages_without_private_audit_fields(self):
         aws = MagicMock()
         output = {"status": "ready", "report_key": "runs/test/report.md", "audit_key": "runs/test/evidence.json"}

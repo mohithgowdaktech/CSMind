@@ -38,7 +38,7 @@ def check(event):
                        ExpressionAttributeValues={":until": {"N": str(deadline)}, ":cutoff": {"N": str(cutoff)}})
     def unavailable(reason, delay):
         return {"status": "retry" if attempt < 3 and delay <= 60 else "unavailable",
-                "reason": reason, "delay": delay, "attempt": attempt, "papers": []}
+                "provider": "Crossref", "reason": reason, "delay": delay, "attempt": attempt, "papers": []}
     try:
         reserve(now + 1100, now)
     except db.exceptions.ConditionalCheckFailedException:

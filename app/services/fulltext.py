@@ -82,7 +82,8 @@ def retrieve(event, context):
     application_question = re.search(r"\b(can|could|has|have)\b.*\b(used|use|applied|apply|recognition|detection)\b", topic, re.I)
     if os.getenv("FULL_TEXT_ENABLED", "true") != "true" or not (event.get("scholar") or COMPARISON.search(topic) or application_question):
         return result
-    query = topic + " " + event.get("query", "")
+    query = " ".join([topic, event.get("query", ""), event.get("human", {}).get("feedback", ""),
+                      event.get("source_decision", {}).get("feedback", "")]).strip()
     words = set(re.findall(r"[a-z]{3,}", query.lower()))
     candidates = {}
     readable = [p for p in event["papers"] if PAPER.fullmatch(p["id"]) or safe_pdf(p.get("pdf", ""))]
