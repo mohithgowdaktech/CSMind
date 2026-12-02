@@ -11,6 +11,37 @@ from app import jobs
 
 
 class CloudJobs(unittest.TestCase):
+    def test_expired_review_has_no_report_to_load(self):
+        service = MagicMock()
+        service.describe_execution.return_value = {"status": "SUCCEEDED", "output": '{"status":"review_expired"}'}
+        with patch.dict(os.environ, SFN_WORKFLOW_ARN="workflow"), patch("app.services.aws.client", return_value=service):
+            self.assertEqual(jobs.result(UUID(int=1), "user"), {"status":"review_expired"})
+        service.get_object.assert_not_called()
+
+    def test_late_approval_cannot_resume_a_task_during_timeout_cleanup(self):
+        revision = "d" * 64
+        row = {"revision": {"S": revision}, "token": {"S": "pending"},
+               "preview": {"S": '{"kind":"report","expires_at":"2000-01-01T00:00:00+00:00"}'}}
+        with patch.object(jobs, "pending_row", return_value=row), patch("app.services.aws.client") as client:
+            with self.assertRaises(HTTPException) as error:
+                jobs.review(UUID(int=1), jobs.HumanReview(action="approve", revision=revision), "user")
+        self.assertEqual(error.exception.status_code, 409)
+        client.assert_not_called()
+
+    def test_completed_workspace_job_exposes_passages_without_private_audit_fields(self):
+        aws = MagicMock()
+        output = {"status": "ready", "report_key": "runs/test/report.md", "audit_key": "runs/test/evidence.json"}
+        aws.describe_execution.return_value = {"status":"SUCCEEDED", "output":json.dumps(output)}
+        paper = {"title":"HTNet", "id":"https://arxiv.org/abs/2307.14637"}
+        passage = {"url":paper["id"], "location":"Section 3", "text":"Passage text"}
+        audit = {"papers":[{**paper, "summary":"abstract"}], "passages":[passage], "internal":"private"}
+        aws.get_object.side_effect = [{"Body":BytesIO(b"Answer")}, {"Body":BytesIO(json.dumps(audit).encode())}]
+        with patch.dict(os.environ, SFN_WORKFLOW_ARN="workflow", S3_REPORTS_BUCKET="reports"), patch("app.services.aws.client", return_value=aws):
+            result = jobs.result(UUID(int=1), "student", trace=True)
+        self.assertEqual(result["papers"], [paper])
+        self.assertEqual(result["passages"], [passage])
+        self.assertNotIn("internal", result)
+
     def test_review_callback_is_scoped_and_preserves_feedback(self):
         aws = MagicMock()
         revision = "a" * 64
@@ -34,7 +65,8 @@ class CloudJobs(unittest.TestCase):
         arn = "arn:aws:states:ap-southeast-2:123456789012:stateMachine:research"
         aws.describe_execution.return_value = {"status": "RUNNING"}
         paginator = aws.get_paginator.return_value
-        paginator.paginate.return_value = [{"events": [{"timestamp": datetime.now(timezone.utc),
+        paginator.paginate.return_value = [{"events": [{"id": 2, "previousEventId": 0,
+            "type": "TaskStateEntered", "timestamp": datetime.now(timezone.utc),
             "stateEnteredEventDetails": {"name": "LiveSearch", "input": "private"}}]}]
         with patch.dict(os.environ, SFN_WORKFLOW_ARN=arn), patch("app.services.aws.client", return_value=aws):
             result = jobs.result(job, "student", trace=True)
@@ -42,7 +74,28 @@ class CloudJobs(unittest.TestCase):
             f":student-{job}", includeExecutionData=False, maxResults=1000)
         step, = result["steps"]
         self.assertEqual((step["state"], step["phase"]), ("LiveSearch", "start"))
-        self.assertEqual(set(step), {"state", "phase", "time"})
+        self.assertEqual(set(step), {"state", "phase", "time", "id", "after"})
+
+    def test_execution_graph_preserves_parallel_join_and_separate_visits(self):
+        from datetime import datetime, timezone
+        events = []
+        for event_id, previous, kind, name in [
+            (2, 0, "ParallelStateEntered", "Sources"), (3, 2, "ParallelStateStarted", None),
+            (4, 3, "TaskStateEntered", "Search"), (5, 3, "TaskStateEntered", "Check"),
+            (6, 4, "TaskStateExited", "Search"), (7, 5, "TaskStateExited", "Check"),
+            (8, 7, "ParallelStateExited", "Sources"), (9, 8, "PassStateEntered", "Merge"),
+            (10, 9, "PassStateExited", "Merge"), (11, 10, "TaskStateEntered", "Search"),
+        ]:
+            event = {"id": event_id, "previousEventId": previous, "type": kind,
+                     "timestamp": datetime.now(timezone.utc)}
+            if name:
+                field = "stateEnteredEventDetails" if kind.endswith("Entered") else "stateExitedEventDetails"
+                event[field] = {"name": name}
+            events.append(event)
+        steps = jobs.execution_steps(events)
+        self.assertEqual([(s["id"], s["after"]) for s in steps if s["phase"] == "start"],
+                         [(2, []), (4, [2]), (5, [2]), (9, [4, 5]), (11, [9])])
+        self.assertEqual([s["id"] for s in steps if s["phase"] == "end"], [4, 5, 2, 9])
 
     def test_submit_and_read_use_caller_scoped_execution(self):
         aws = MagicMock()

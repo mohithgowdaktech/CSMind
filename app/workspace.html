@@ -2,12 +2,47 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CSMind · Research workspace</title>
 <style>
 :root{color-scheme:light;--ink:#172e29;--muted:#52695f;--line:#cbd7cd;--accent:#26634e;--lime:#dcf18b;--paper:#f5f7f0}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 "DM Sans","Segoe UI",sans-serif}header{border-bottom:1px solid var(--line);background:#fcfdf8}header>div,main{max-width:1240px;margin:auto;padding:0 4vw}header>div,.between,.brand,.controls{display:flex;align-items:center;gap:12px}.between,header>div{justify-content:space-between}.brand{font-weight:730;font-size:23px;letter-spacing:-1.1px}.mark{background:var(--ink);color:var(--lime);border-radius:9px;padding:2px 9px;letter-spacing:-3px;font-family:monospace}header>div{height:66px}.mono,small,.tag,time{font:12px/1.5 "IBM Plex Mono",Consolas,monospace}.tag{border:1px solid var(--line);border-radius:20px;padding:4px 12px;background:white}main{padding-top:32px;padding-bottom:60px}h1{font-size:clamp(32px,4vw,54px);letter-spacing:-.055em;line-height:1.1;margin:0 0 22px}h2{font-size:20px;letter-spacing:-.045em;margin:0}input,button{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:9px 16px;background:white;color:var(--ink)}button:focus-visible,input:focus-visible{outline:3px solid #dd9c3f;outline-offset:2px}button:disabled{opacity:.65;cursor:wait}.primary{background:var(--ink);color:#f5ffd9;border-color:var(--ink);font-weight:650}.query{display:flex;gap:8px;background:white;border:1px solid #aebfb1;padding:7px;border-radius:12px;box-shadow:0 2px 5px #22332108}.query input{flex:1;min-width:0;border:0;padding:10px;color:var(--ink);background:transparent;font-size:17px}.grid{display:grid;grid-template-columns:minmax(0,2.25fr) minmax(230px,1fr);gap:18px;margin-top:24px}.panel{border:1px solid var(--line);background:#fff;border-radius:15px;overflow:hidden}.panelHead{padding:16px 20px;border-bottom:1px solid var(--line)}.map{background-color:#eef3e9;background-image:radial-gradient(#bccbbd 1px,transparent 1px);background-size:13px 13px;overflow:auto}.map svg{width:100%;min-width:500px;height:auto;display:block}.wire{fill:none;stroke:#97ac9f;stroke-width:2}.branch{stroke-dasharray:4 5}.traversed{stroke:#28654f;stroke-width:3}.node rect{fill:#fcfef8;stroke:#a6b9ad;stroke-width:1.5}.node .symbol{fill:#dce5db;stroke:none}.node .glyph{font:17px monospace}.node.active rect{stroke:#22593e;fill:#e1f395;stroke-width:2.5}.node.active .symbol{fill:#fff9;animation:pulse 1.8s ease-in-out infinite}.node.done rect{fill:#deebe0;stroke:#709982}.node.failed rect{fill:#fae2db;stroke:#ae4c35}.node .title{font:600 14px "Segoe UI",sans-serif;fill:var(--ink)}.node .sub,.pathLabel{font:10px Consolas,monospace;fill:#425d50}.legend{display:flex;gap:16px;flex-wrap:wrap;padding:12px 18px;font-size:12px;color:var(--muted)}.dot{width:10px;height:10px;display:inline-block;border:1px solid #8ea494;border-radius:3px;margin-right:5px}.activeDot{background:var(--lime)}.doneDot{background:#bad7c0}.activity{height:318px;overflow:auto;padding:4px 17px}.entry{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #e8ede7;align-items:baseline}.entry b{font-size:13px;font-weight:580}.entry time{color:var(--muted);font-size:11px}.entry:first-child b{color:var(--accent)}#detail{margin:12px 0 0;color:var(--muted);min-height:22px}#report{margin-top:18px;padding:20px}#answer{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#236451}dialog{border:1px solid var(--line);border-radius:14px;width:min(410px,92vw);padding:24px}dialog::backdrop{background:#172e2977}dialog label{display:block;margin:14px 0}dialog input{width:100%;padding:9px;border:1px solid var(--line);border-radius:6px}#message,#authError{color:#963d26}.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}@keyframes pulse{50%{opacity:.4}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}@media(max-width:800px){.grid{grid-template-columns:1fr}.activity{height:180px}}@media(max-width:520px){.query{flex-direction:column}.panelHead{padding:12px}.controls{gap:5px}.controls button{padding:6px}.map svg{min-width:465px}}
-</style></head><body><header><div><div class="brand"><span class="mark" aria-hidden="true">⌁</span> CSMind</div><div class="controls"><span id="mode" class="tag">Workflow preview</span><button id="auth" hidden>Sign in</button></div></div></header>
-<main><h1>Research workspace</h1><form class="query" id="ask"><label class="sr" for="question">Research question</label><input id="question" maxlength="180" required value="Which efficient transformers report lower peak GPU memory?"><button id="run" class="primary">Play example ↗</button></form>
+
+
+:root{--ink:#19191c;--muted:#575961;--accent:#0066cc;--line:#dcdcE2;--paper:#f6f6f8;--lime:#c8e3ff}
+*{box-sizing:border-box}body,input,button,textarea{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+[hidden]{display:none!important}a{color:#0066cc}button,a,input,textarea{touch-action:manipulation}button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #0071e3;outline-offset:3px}
+header{background:rgba(250,250,252,.88);backdrop-filter:saturate(160%) blur(18px);position:sticky;top:0;z-index:3;border-bottom:1px solid #0001}
+header>div{height:60px}header nav{display:flex;align-items:center;gap:18px}header a{text-decoration:none;color:var(--ink)}header nav>a:hover{text-decoration:underline}
+.brand{font-size:22px;font-weight:650;letter-spacing:-1px}.mark{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:linear-gradient(145deg,#7997ff,#3447ab);color:#fff;font:700 21px system-ui;padding:0}
+#auth,.primary,.ctas a{border-radius:24px}.primary,.ctas a{background:#0068ce;color:#fff;border:1px solid transparent}.primary:hover,.ctas a:hover{background:#0059b3}
+#landing{max-width:1240px;margin:auto;padding:clamp(36px,6vw,84px) 4vw 58px}
+.hero{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:5%;min-height:420px}
+.hero h1{font-size:clamp(52px,6vw,88px);font-weight:680;line-height:1.01;letter-spacing:-.066em;margin:0 0 20px}.hero em{color:#545669;font-style:normal}
+.hero p{max-width:40ch;color:var(--muted);font-size:19px;line-height:1.55}.ctas{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:26px}.ctas a,.ctas button{font-size:16px;padding:11px 20px;text-decoration:none;border-radius:24px}
+.paper-stage{position:relative;isolation:isolate;border-radius:30px;padding:clamp(30px,4vw,62px) 8%;overflow:hidden;background:radial-gradient(ellipse at 82% 26%,#ffd6df 0%,transparent 56%),linear-gradient(145deg,#799dfc,#b7abf4 51%,#fcc9ca);box-shadow:inset 0 0 0 1px #0001}
+.paper-stage:before{content:"";position:absolute;z-index:-1;width:135%;height:105%;left:-66%;top:18%;border-radius:50%;transform:rotate(-32deg);background:linear-gradient(50deg,#596fcc,#9eb5ff 72%,#d5dcff);box-shadow:5px 4px 22px #626bc644}
+.paper-card{border:1px solid #ffffffca;border-radius:15px;background:rgba(255,255,255,.92);overflow:hidden;box-shadow:0 15px 35px #3b305333;padding:0 24px 24px}
+.window-bar{display:flex;align-items:center;gap:5px;height:36px;margin:0 -24px 18px;padding:0 16px;background:#f2f2f780;border-bottom:1px solid #0001}.window-bar i{height:9px;width:9px;border-radius:50%;background:#ff716b}.window-bar i:nth-child(2){background:#f7bf4d}.window-bar i:nth-child(3){background:#65ba79}
+.paper-card small,.tag{font:550 12px/1.4 system-ui}.paper-card small{font-size:12px;color:#555969}.paper-card h2{font-size:clamp(22px,2.3vw,31px);line-height:1.15;letter-spacing:-.04em;margin:10px 0 14px}.paper-card p,.paper-card blockquote{font-size:15px;line-height:1.5}.paper-card blockquote{margin:0;border-left:3px solid #a2abe4;padding-left:12px}.paper-card a{font-size:14px;text-underline-offset:3px}
+.journey{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:48px}.journey>div,.panel{border:1px solid #e0e0e6;background:#fff;border-radius:20px}.journey>div{padding:22px}.journey h2{font-size:21px}.journey p{margin:6px 0;color:var(--muted)}
+main{padding-top:32px}h1{font-weight:660}.query{border:1px solid #d1d1d6;border-radius:18px}.map{background-color:#f3f5fb;background-image:radial-gradient(#c4c8d6 1px,transparent 1px)}
+.node rect{fill:#fff;stroke:#bfc4d2}.node .symbol{fill:#eaecf5}.node.active rect{fill:#d7eaff;stroke:#287acd}.node.done rect{fill:#e9edf9;stroke:#a9b3cd}.traversed{stroke:#3475bb}.activeDot{background:#b9dfff}.doneDot{background:#d5dcf2}
+#report{padding:clamp(16px,3vw,32px)}.tabbar{display:inline-flex;max-width:100%;background:#ededf1;border-radius:12px;padding:4px;margin:14px 0 5px}.tabbar button{font-size:14px;border:0;padding:8px 14px;border-radius:9px;background:transparent}.tabbar button[aria-selected=true]{background:white;box-shadow:0 1px 4px #0002;font-weight:600}
+.output-pane{max-width:80ch;padding:8px 0;overflow-wrap:anywhere}.output-pane p,.source-card{margin:13px 0;line-height:1.65}.source-card{border-bottom:1px solid var(--line);padding-bottom:12px}.source-card blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #a9b7d9}#answer{white-space:normal}.output-pane h3{margin:14px 0 6px}
+#humanReview{padding:20px;margin-top:15px;background:#f0f3fa;border-radius:14px}textarea{width:100%;max-width:60ch;font:inherit;padding:10px;border-radius:9px;border:1px solid #aeb3be}dialog{border:1px solid #dedee3;border-radius:20px;box-shadow:0 20px 70px #0003}
+@media(max-width:720px){.hero,.journey{grid-template-columns:1fr}.hero{gap:28px}.journey{margin-top:24px;gap:12px}header nav{gap:10px}.hero h1{font-size:clamp(46px,11vw,65px)}#mode{display:none}.tabbar{display:flex}.tabbar button{flex:1;padding:8px 5px;min-height:44px}.ctas button,.ctas a,header button{min-height:44px}.paper-stage{padding:30px 7%}.query .primary{min-height:44px}}
+.trace{max-height:500px;overflow:auto;background:#f6f7fb}.trace svg{display:block;width:100%;min-width:300px}.trace p{padding:0 18px;color:var(--muted)}.trace-line{stroke:#8391b4;stroke-width:2;fill:none}.trace-node rect{fill:white;stroke:#bdc5d9}.trace-node text{fill:#202537;font:600 13px system-ui}.trace-node .trace-status{font:12px system-ui;fill:#525c73}.trace-node.active rect{fill:#e1efff;stroke:#3879bf}.trace-node.stopped rect{fill:#fae8e6;stroke:#ac6156}
+</style></head><body><header><div><a class="brand" href="#home"><span class="mark" aria-hidden="true">&#8767;</span> CSMind</a><nav aria-label="Main navigation"><a href="#workspace">Workspace</a><span id="mode" class="tag">Workflow preview</span><button id="auth" hidden>Sign in</button></nav></div></header>
+<section id="landing" aria-labelledby="landing-title"><div class="hero"><div><h1 id="landing-title">Find the paper.<br><em>Check the claim.</em></h1><p>Ask a computer science question and follow the answer back to the papers and passages that support it.</p><div class="ctas"><a class="primary" href="#workspace">Open workspace &rarr;</a><button id="demo">Try the example</button></div></div>
+<article class="paper-stage"><div class="paper-card"><div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div><small>Example paper &middot; Computer vision</small><h2>HTNet for micro-expression recognition</h2><blockquote>Can a hierarchical transformer recognize subtle facial movements?</blockquote><p>HTNet learns motion within eye and lip regions, then combines evidence across the face.</p><a href="https://arxiv.org/abs/2307.14637" target="_blank" rel="noopener">Read the paper &nearr;</a></div></article></div>
+<div class="journey"><div><h2>Discover papers</h2><p>Search arXiv and Crossref for work relevant to your question.</p></div><div><h2>Inspect evidence</h2><p>Read the passages behind the answer when full text is available.</p></div><div><h2>Review the result</h2><p>Approve a flagged draft or tell CSMind what to investigate next.</p></div></div></section>
+<main id="workspace" hidden><h1>Research workspace</h1><form class="query" id="ask"><label class="sr" for="question">Research question</label><input id="question" maxlength="180" required value="Which efficient transformers report lower peak GPU memory?"><button id="run" class="primary">Play example ↗</button></form>
 <p id="detail" aria-live="polite">Explore an example run with an evidence retry.</p><p id="message" role="alert" hidden></p>
-<div class="grid"><section class="panel"><div class="between panelHead"><h2>Research workflow</h2><span class="tag" id="status">Standby</span></div><div class="map" tabindex="0" aria-label="Scrollable workflow map"><svg viewBox="0 0 660 300" role="img" aria-label="Supervisor chooses live or cached evidence, ranks sources, checks full text, drafts and evaluates. Low scores loop back to search."><g id="wires"></g><g id="nodes"></g></svg></div><div class="legend"><span><i class="dot activeDot"></i>Active</span><span><i class="dot doneDot"></i>Completed</span><span><i class="dot"></i>Waiting</span></div></section>
+<div class="grid"><section class="panel"><div class="between panelHead"><h2 id="diagramTitle">Research workflow</h2><span class="tag" id="status">Standby</span></div><div class="trace" id="tracePanel" tabindex="0" aria-label="Scrollable execution graph" hidden><p id="traceCaption">Waiting for the first state.</p><svg id="executionGraph" role="img" aria-label="Executed states and branch connections"></svg></div><div id="previewMap" class="map" tabindex="0" aria-label="Scrollable workflow map"><svg viewBox="0 0 660 300" role="img" aria-label="Supervisor chooses live or cached evidence, ranks sources, checks full text, drafts and evaluates. Low scores loop back to search."><g id="wires"></g><g id="nodes"></g></svg></div><div id="previewLegend" class="legend"><span><i class="dot activeDot"></i>Active</span><span><i class="dot doneDot"></i>Completed</span><span><i class="dot"></i>Waiting</span></div></section>
 <section class="panel"><div class="between panelHead"><h2>Run history</h2><small id="attempt">—</small></div><div class="activity" id="log">Events appear when the run starts.</div></section></div>
-<section id="report" class="panel" hidden><h2>Research result</h2><p id="reviews"></p><div id="answer"></div><form id="humanReview" hidden><h2>Review this draft</h2><label for="feedback">Your opinion or evidence to investigate</label><br><textarea id="feedback" maxlength="1000" rows="3"></textarea><br><button value="approve">Approve and save</button> <button value="research">Research again</button></form></section></main>
+<section id="report" class="panel" hidden><h2>Research result</h2><div class="tabbar" role="tablist" aria-label="Research results">
+<button type="button" role="tab" id="tab-answer" aria-controls="answer">Answer</button>
+<button type="button" role="tab" id="tab-evidence" aria-controls="evidence">Sources &amp; evidence</button>
+<button type="button" role="tab" id="tab-reviews" aria-controls="reviews">Quality checks</button></div>
+<div class="output-pane" role="tabpanel" id="answer" aria-labelledby="tab-answer"></div>
+<div class="output-pane" role="tabpanel" id="evidence" aria-labelledby="tab-evidence"></div>
+<div class="output-pane" role="tabpanel" id="reviews" aria-labelledby="tab-reviews"></div><form id="humanReview" hidden><h2>Review this draft</h2><p id="reviewDeadline"></p><label for="feedback">Your opinion or evidence to investigate</label><br><textarea id="feedback" maxlength="1000" rows="3"></textarea><br><button value="approve">Approve and save</button> <button value="research">Revise with feedback</button></form></section></main>
 <dialog id="login"><form id="credentials"><h2>Sign in to CSMind</h2><label>Email<input id="email" type="email" autocomplete="username" required></label><label id="passLabel">Password<input id="password" type="password" autocomplete="current-password" required></label><p id="authError" role="alert"></p><div class="between"><button type="button" id="cancel">Cancel</button><button class="primary">Continue</button></div></form></dialog>
 <script>
 'use strict';
@@ -27,37 +62,145 @@ for(const [key,[x,y,title,sub,glyph]] of Object.entries(stages)){const g=svg('g'
 let token='',challenge=null,sequence=0,busy=false,jobUrl='';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const live=()=>Boolean(token);
-function controls(){el('mode').textContent=live()?'AWS workspace':'Workflow preview';el('auth').hidden=!config.clientId;el('auth').textContent=live()?'Sign out':'Sign in';el('run').textContent=busy?'Running…':jobUrl?'Reconnect':live()?'Run research ↗':'Play example ↗';el('run').disabled=busy;el('question').readOnly=!live()||busy||Boolean(jobUrl)}
+function controls(){el('demo').hidden=live();el('mode').textContent=live()?'AWS workspace':'Workflow preview';el('auth').hidden=!config.clientId;el('auth').textContent=live()?'Sign out':'Sign in';el('run').textContent=busy?'Running…':jobUrl?'Reconnect':live()?'Run research ↗':'Play example ↗';el('run').disabled=busy;el('question').readOnly=!live()||busy||Boolean(jobUrl)}
 function message(text){el('message').textContent=text;el('message').hidden=!text}
+function drawExecution(events,status){
+ const show=live();
+ el('tracePanel').hidden=!show;el('previewMap').hidden=show;el('previewLegend').hidden=show;
+ el('diagramTitle').textContent=show?'Execution graph':'Research workflow';
+ const graph=el('executionGraph');
+ graph.replaceChildren();
+ if(!show)return;
+ const levels=[],visits=new Map();
+ for(const event of events){
+   if(event.phase==='end'){
+     const visit=visits.get(event.id);
+     if(visit)visit.done=true;
+     continue;
+   }
+   const parents=(event.after||[]).map(id=>visits.get(id)).filter(Boolean);
+   const depth=parents.reduce((level,parent)=>Math.max(level,parent.depth+1),0);
+   const visit={state:event.state,parents,depth,done:false};
+   (levels[depth]??=[]).push(visit);visits.set(event.id,visit);
+ }
+ el('traceCaption').hidden=visits.size>0;graph.hidden=!visits.size;
+ if(!visits.size)return;
+ const card=188,gap=22,width=Math.max(320,...levels.map(row=>row.length*(card+gap)+gap));
+ const height=levels.length*82+12;
+ graph.setAttribute('viewBox','0 0 '+width+' '+height);
+ graph.style.maxWidth=width+'px';graph.style.minWidth=Math.max(300,width-56)+'px';graph.style.margin='auto';
+ for(const row of levels){
+   row.forEach((node,index)=>{
+     node.x=width/2+(index-(row.length-1)/2)*(card+gap);node.y=10+node.depth*82;
+     for(const parent of node.parents){
+       const middle=node.y-14;
+       svg('path',{class:'trace-line',d:'M'+parent.x+' '+(parent.y+54)+' V'+middle+' H'+node.x+' V'+node.y},graph);
+     }
+   });
+ }
+ const stopped=['FAILED','TIMED_OUT','ABORTED','review_expired'].includes(status);
+ for(const node of visits.values()){
+   const state=node.done?'Completed':stopped?'Stopped':status==='awaiting_review'?'Waiting':'Active';
+   const g=svg('g',{class:'trace-node '+(node.done?'done':stopped?'stopped':'active'),transform:'translate('+(node.x-card/2)+' '+node.y+')'},graph);
+   svg('rect',{width:card,height:54,rx:12},g);
+   svg('title',{},g,node.state+' - '+state);
+   svg('text',{x:card/2,y:23,'text-anchor':'middle'},g,node.state.replace(/([a-z])([A-Z])/g,'$1 $2'));
+   svg('text',{x:card/2,y:42,'text-anchor':'middle',class:'trace-status'},g,state);
+ }
+}
 function draw(events,status){
+ drawExecution(events,status);
+ events=events.map(e=>e.state==='SearchPublicSources'?{...e,state:'LiveSearch'}:e);
  const starts=events.filter(e=>e.phase==='start'),last=starts.at(-1),active=events.at(-1);
- const failure=['FAILED','TIMED_OUT','ABORTED'].includes(status);
+ const failure=['FAILED','TIMED_OUT','ABORTED','review_expired'].includes(status);
  el('outcome').textContent=status==='human_approved'?'Approved and saved':status==='ready'?'Report delivered':status==='awaiting_review'?'Awaiting your decision':'Save report';
  for(const k of Object.keys(stages)){const latest=events.filter(e=>e.state===k).at(-1);el(k).setAttribute('class','node '+(!latest?'':failure&&latest===active?'failed':latest.phase==='end'?'done':'active'))}
  const walked=starts.map(e=>e.state).filter(k=>stages[k]||k==='SaveReport');
  for(const [a,b] of paths){el(a+b).classList.toggle('traversed',walked.some((n,i)=>n===b&&walked[i-1]===a))}
  const attempt=starts.some(e=>e.state==='RetryWithEvidenceGap')?2:1;
- el('attempt').textContent=last?'Attempt '+attempt:'—';el('status').textContent=status==='RUNNING'?(stages[last?.state]?.[2]||extra[last?.state]||'Starting'):({ready:'Report ready',awaiting_review:'Awaiting your decision',human_approved:'Saved with your approval',review_required:'Review required',IDLE:'Standby'}[status]||status);
+ el('attempt').textContent=last?'Attempt '+attempt:'—';el('status').textContent=status==='RUNNING'?(stages[last?.state]?.[2]||extra[last?.state]||last?.state||'Starting'):({ready:'Report ready',awaiting_review:'Awaiting your decision',human_approved:'Saved with your approval',review_expired:'Review expired after one hour',review_required:'Review required',IDLE:'Standby'}[status]||status);
  el('log').replaceChildren();
  for(const e of [...starts].reverse()){let row=document.createElement('div');row.className='entry';let t=document.createElement('time');t.textContent=new Date(e.time).toLocaleTimeString([], {hour12:false});let b=document.createElement('b');b.textContent=stages[e.state]?.[2]||extra[e.state]||e.state;row.append(t,b);el('log').append(row)}
  if(!last)el('log').textContent='Events appear when the run starts.';
  el('detail').textContent=last?(live()?'Live execution':'Simulated execution')+' · '+el('status').textContent:'Explore an example run with an evidence retry.';
 }
-let revision='';
-function report(result){revision=result.revision||'';const source=result.kind==='source',form=el('humanReview');form.querySelector('h2').textContent=source?'Crossref unavailable':'Review this draft';const buttons=form.querySelectorAll('button');buttons[0].value=source?'retry_source':'approve';buttons[0].textContent=source?'Retry Crossref':'Approve and save';buttons[1].value=source?'continue_sources':'research';buttons[1].textContent=source?'Continue with available evidence':'Research again';el('humanReview').hidden=!revision;el('report').hidden=false;el('reviews').textContent=(result.reviews||[]).map((r,i)=>'Attempt '+(i+1)+' · '+r.score.toFixed(2)+' · '+r.reason).join('  /  ');const area=el('answer');area.replaceChildren();for(const part of (result.answer||'').split(/(https?:\/\/[^\s)<>]+)/g)){if(/^https?:\/\//.test(part)){const a=document.createElement('a');a.href=part;a.textContent=part;a.target='_blank';a.rel='noopener noreferrer';area.append(a)}else area.append(document.createTextNode(part))}}
+let revision='',reviewTimer;
+function report(result){
+ clearTimeout(reviewTimer);
+ const deadline=Date.parse(result.expires_at);
+ el('reviewDeadline').textContent=Number.isFinite(deadline)?'Respond by '+new Date(deadline).toLocaleString()+'. Then this run closes automatically.':'';
+ if(result.revision && Number.isFinite(deadline)){
+   const currentJob=jobUrl,currentRevision=result.revision;
+   reviewTimer=setTimeout(()=>{
+     if(currentJob && jobUrl===currentJob && revision===currentRevision && !busy)el('ask').requestSubmit();
+   },Math.max(3000,deadline-Date.now()+1000));
+ }
+ revision=result.revision||'';const source=result.kind==='source',form=el('humanReview');form.querySelector('h2').textContent=source?'Crossref unavailable':'Review this draft';const buttons=form.querySelectorAll('button');buttons[0].value=source?'retry_source':'approve';buttons[0].textContent=source?'Retry Crossref':'Approve and save';buttons[1].value=source?'continue_sources':'research';buttons[1].textContent=source?'Continue with available evidence':'Revise with feedback';el('humanReview').hidden=!revision;el('report').hidden=false;renderOutput(result)}
+const tabs=[...document.querySelectorAll('[role="tab"]')];
+function selectTab(tab){
+ for(const item of tabs){const selected=item===tab;item.setAttribute('aria-selected',String(selected));item.tabIndex=selected?0:-1;el(item.getAttribute('aria-controls')).hidden=!selected}
+}
+tabs.forEach((tab,i)=>{
+ tab.onclick=()=>selectTab(tab);
+ tab.onkeydown=e=>{const move={ArrowLeft:(i+2)%3,ArrowRight:(i+1)%3,Home:0,End:2}[e.key];if(move===undefined)return;e.preventDefault();tabs[move].focus();selectTab(tabs[move])}
+});
+function append(parent,tag,text){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
+function link(parent,url,label){try{if(!['http:','https:'].includes(new URL(url).protocol))return}catch{return}const a=append(parent,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer'}
+function renderOutput(result){
+ const answer=el('answer'), evidence=el('evidence'), checks=el('reviews'), cited=new Set();
+ for(const n of [answer,evidence,checks])n.replaceChildren();
+ for(const line of (result.answer||'').split(/\n+/).filter(Boolean)){
+  const heading=/^#{1,6}\s/.test(line),p=append(answer,heading?'h3':'p','');
+  const content=line.replace(/^#{1,6}\s+/,'');
+  let offset=0;
+  for(const match of content.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>\])]+|\*\*([^*]+)\*\*/g)){
+   p.append(content.slice(offset,match.index));offset=match.index+match[0].length;
+   if(match[2]||/^https?:/.test(match[0])){const url=(match[2]||match[0]).replace(/[.,;]+$/,'');link(p,url,match[1]||url);cited.add(url)}
+   else if(match[3])append(p,'strong',match[3]);else p.append(match[0]);
+  }
+  p.append(content.slice(offset));
+ }
+ const sources=new Map((result.papers||[]).map(p=>[p.id,p.title]));
+ for(const url of cited)if(!sources.has(url))sources.set(url,url);
+ for(const [url,title] of sources){const card=append(evidence,'article','');card.className='source-card';append(card,'small',cited.has(url)?'Cited in answer':'Retrieved source');const h=append(card,'h3','');link(h,url,title)}
+ for(const passage of result.passages||[]){const card=append(evidence,'article','');card.className='source-card';append(card,'small','Retrieved passage');const h=append(card,'h3','');link(h,passage.url,passage.location||'Full text');append(card,'blockquote',passage.text)}
+ if(!evidence.children.length)append(evidence,'p','No source links are available for this result.');
+ (result.reviews||[]).forEach((r,i)=>{
+   append(checks,'h3','Attempt '+(i+1)+' / '+Number(r.score).toFixed(2));
+   if(r.report_remark)append(checks,'blockquote',r.report_remark);
+   if(r.source_remark)append(checks,'blockquote',r.source_remark);
+   append(checks,'p',r.reason);
+   if(r.source_check){
+     const s=r.source_check, attempts=s.attempt?' after '+s.attempt+(s.attempt===1?' attempt':' attempts'):'';
+     const detail=s.status==='checked'&&Number.isInteger(s.count)?s.count+' results':s.reason||s.status;
+     append(checks,'p',(s.provider||'Source check')+' · '+detail+attempts);
+   }
+ });
+ for(const warning of result.warnings||[])append(checks,'p',warning);
+ if(!checks.children.length)append(checks,'p','Evaluation has not run yet.');
+ selectTab(tabs[0]);
+}
+function route(){
+ const inWorkspace=location.hash==='#workspace'||location.hash.startsWith('#/jobs/');
+ el('landing').hidden=inWorkspace;el('workspace').hidden=!inWorkspace;
+ document.title=(inWorkspace?'Research workspace':'Research with evidence')+' | CSMind';
+}
+window.addEventListener('hashchange',route);route();
+el('demo').onclick=()=>{location.hash='workspace';route();if(!live()&&!busy)el('ask').requestSubmit()};
+
 async function json(url,opts){const r=await fetch(url,opts);const b=await r.json();if(!r.ok)throw Error(b.message||b.detail||'Request failed ('+r.status+')');return b}
 async function authCall(action,data){return json('https://cognito-idp.'+config.region+'.amazonaws.com/',{method:'POST',headers:{'Content-Type':'application/x-amz-json-1.1','X-Amz-Target':'AWSCognitoIdentityProviderService.'+action},body:JSON.stringify(data)})}
-function reset(){sequence++;busy=false;jobUrl='';el('report').hidden=true;message('');draw([],'IDLE');controls()}
+function reset(){clearTimeout(reviewTimer);revision='';sequence++;busy=false;jobUrl='';el('report').hidden=true;message('');draw([],'IDLE');controls()}
 el('auth').onclick=()=>{if(live()){token='';reset();return}challenge=null;el('password').value='';el('passLabel').firstChild.textContent='Password';el('authError').textContent='';el('login').showModal()};
 el('cancel').onclick=()=>el('login').close();
-el('credentials').onsubmit=async e=>{e.preventDefault();try{const user=el('email').value,pass=el('password').value;const r=challenge?await authCall('RespondToAuthChallenge',{ClientId:config.clientId,Session:challenge.Session,ChallengeName:'NEW_PASSWORD_REQUIRED',ChallengeResponses:{USERNAME:challenge.ChallengeParameters?.USER_ID_FOR_SRP||user,NEW_PASSWORD:pass}}):await authCall('InitiateAuth',{ClientId:config.clientId,AuthFlow:'USER_PASSWORD_AUTH',AuthParameters:{USERNAME:user,PASSWORD:pass}});el('password').value='';if(r.ChallengeName==='NEW_PASSWORD_REQUIRED'){challenge=r;el('passLabel').firstChild.textContent='Choose a permanent password';return}if(!r.AuthenticationResult)throw Error('Additional Cognito sign-in challenge required');token=r.AuthenticationResult.IdToken;el('login').close();reset();if(/^#\/jobs\/[0-9a-f-]{36}$/.test(location.hash)){jobUrl=location.hash.slice(1);controls();el('ask').requestSubmit();return}el('detail').textContent='Enter a research question to start a live AWS execution.'}catch(err){el('authError').textContent=err.message}};
+el('credentials').onsubmit=async e=>{e.preventDefault();try{const user=el('email').value,pass=el('password').value;const r=challenge?await authCall('RespondToAuthChallenge',{ClientId:config.clientId,Session:challenge.Session,ChallengeName:'NEW_PASSWORD_REQUIRED',ChallengeResponses:{USERNAME:challenge.ChallengeParameters?.USER_ID_FOR_SRP||user,NEW_PASSWORD:pass}}):await authCall('InitiateAuth',{ClientId:config.clientId,AuthFlow:'USER_PASSWORD_AUTH',AuthParameters:{USERNAME:user,PASSWORD:pass}});el('password').value='';if(r.ChallengeName==='NEW_PASSWORD_REQUIRED'){challenge=r;el('passLabel').firstChild.textContent='Choose a permanent password';return}if(!r.AuthenticationResult)throw Error('Additional Cognito sign-in challenge required');if(!location.hash.startsWith('#/jobs/'))location.hash='workspace';token=r.AuthenticationResult.IdToken;el('login').close();reset();if(/^#\/jobs\/[0-9a-f-]{36}$/.test(location.hash)){jobUrl=location.hash.slice(1);controls();el('ask').requestSubmit();return}el('detail').textContent='Enter a research question to start a live AWS execution.'}catch(err){el('authError').textContent=err.message}};
 async function example(id){const events=[];for(const state of ['Initialize','PlanResearch','ChooseSource','LiveSearch','RankPassages','RetrieveFullTextEvidence','DraftReport','EvaluateEvidence','QualityDecision','RetryWithEvidenceGap','LiveSearch','RankPassages','RetrieveFullTextEvidence','DraftReport','EvaluateEvidence','QualityDecision','SaveReport']){if(id!==sequence)return;events.push({state,phase:'start',time:new Date()});draw(events,'RUNNING');await sleep(stages[state]?800:360);events.push({state,phase:'end',time:new Date()})}if(id!==sequence)return;draw(events,'ready');report({reviews:[{score:.52,reason:'Missing measurement conditions'},{score:.82,reason:'Evidence gap addressed'}],answer:'Illustrative run. The first draft lacked a baseline. A targeted search retrieved additional evidence before the second evaluation.'})}
-el('ask').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;controls();const id=++sequence;el('report').hidden=true;message('');try{if(!live()){await example(id);return}const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};if(!jobUrl){const job=await json('/jobs',{method:'POST',headers,body:JSON.stringify({topic:el('question').value})});if(id!==sequence)return;jobUrl=job.status_url;location.hash=jobUrl}while(id===sequence){const r=await json(jobUrl+'?trace=true',{headers});if(id!==sequence)return;draw(r.steps||[],r.status);if(r.status!=='RUNNING'){if(r.status!=='awaiting_review'){jobUrl='';location.hash=''}if(r.answer)report(r);break}await sleep(3000)}}catch(err){if(id===sequence)message(err.message)}finally{if(id===sequence){busy=false;controls()}}};
+el('ask').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;controls();const id=++sequence;el('report').hidden=true;message('');try{if(!live()){await example(id);return}const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};if(!jobUrl){const job=await json('/jobs',{method:'POST',headers,body:JSON.stringify({topic:el('question').value})});if(id!==sequence)return;jobUrl=job.status_url;location.hash=jobUrl}while(id===sequence){const r=await json(jobUrl+'?trace=true',{headers});if(id!==sequence)return;draw(r.steps||[],r.status);if(r.status!=='RUNNING'){if(r.status!=='awaiting_review'){jobUrl='';location.hash='workspace'}if(r.answer)report(r);break}await sleep(3000)}}catch(err){if(id===sequence)message(err.message)}finally{if(id===sequence){busy=false;controls()}}};
 controls();
 el('humanReview').onsubmit=async e=>{
  e.preventDefault();if(busy)return;
  const action=e.submitter.value, feedback=el('feedback').value.trim();
- if(action==='research'&&!feedback){message('Describe what you want the next search to investigate.');el('feedback').focus();return}
+ if(action==='research'&&!feedback){message('Describe what you want changed in the report.');el('feedback').focus();return}
  busy=true;controls();
  try{await json(jobUrl+'/review',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({action,feedback,revision})});
  el('feedback').value='';el('humanReview').hidden=true;await sleep(1000);busy=false;el('ask').requestSubmit()}

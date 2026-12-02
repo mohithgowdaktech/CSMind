@@ -59,8 +59,18 @@ class HybridWorkflow(unittest.TestCase):
               patch("lambdas.workflow.get", return_value="report")):
             start = STATE["States"][STATE["StartAt"]]
             name = start["Next"]
-            for _ in range(24):
+            for _ in range(35):
                 state = STATE["States"][name]
+                if name == "RetryScholar":
+                    self.assertEqual(event["scholar"]["attempt"], 0)
+                    self.assertEqual(event["search_query"], "measured peak memory")
+                    event["scholarResponse"] = {"scholar": {"status": "checked", "papers": []}}
+                    name = state["Next"]
+                    continue
+                if name == "UnwrapScholar":
+                    event["scholar"] = event["scholarResponse"]["scholar"]
+                    name = state["Next"]
+                    continue
                 if state["Type"] == "Parallel":
                     source = state["Branches"][0]
                     if branch(source["States"][source["StartAt"]], event) != "UseCache":
@@ -106,6 +116,40 @@ class HybridWorkflow(unittest.TestCase):
             event = showcase.evaluate({"papers": [PAPER], "topic": "t", "answer": "Unsupported",
                                        "run_id": "job", "attempt": 1, "usage": []}, None)
         self.assertEqual(event["evaluation"]["score"], 0)
+
+    def test_remarks_reach_revision_and_can_block_delivery(self):
+        states = STATE["States"]
+        revise = states["ResearchUserFeedback"]
+        self.assertEqual((revise["Next"], revise["ResultPath"], revise["Result"]), ("DraftReport", "$.attempt", 1))
+        remark = "Explain the dataset split with a citation"
+        event = {"run_id": "job", "attempt": 1, "topic": "attention", "papers": [PAPER],
+                 "answer": "Earlier answer", "usage": [], "human": {"action": "research", "feedback": remark}}
+        for addressed, route in [(False, "RetryWithEvidenceGap"), (True, "SaveReport")]:
+            with patch.object(reasoning, "reason", side_effect=[
+                ("A revision " + PAPER["id"], {}),
+                (json.dumps({"score": 0.95, "reason": "checked", "query": "dataset split",
+                             "feedback_addressed": addressed}), {})]) as model:
+                reviewed = showcase.evaluate(showcase.draft(event, None), None)
+            self.assertEqual(model.call_args_list[0].args[1]["previous_draft"], "Earlier answer")
+            for call in model.call_args_list:
+                self.assertEqual(call.args[1]["report_remark"], remark)
+            self.assertEqual(branch(states["QualityDecision"], reviewed), route)
+            if not addressed:
+                self.assertEqual(branch(states["QualityDecision"], {**reviewed,"attempt":2}), "MarkForReview")
+
+    def test_both_approval_timeouts_close_without_saving_a_report(self):
+        states = STATE["States"]
+        for name in ("WaitForReviewer", "WaitForScholarDecision"):
+            self.assertEqual(states[name]["TimeoutSeconds"], 3600)
+            self.assertEqual(states[name]["Catch"], [{"ErrorEquals": ["States.Timeout"], "ResultPath": None,
+                                                      "Next": "ExpireReview"}])
+        db = MagicMock()
+        with patch.dict(os.environ, DYNAMO_REPORTS_TABLE="reports"), patch.object(showcase, "client", return_value=db), patch.object(showcase, "save_report") as save:
+            result = showcase.finish({"expired_run_id": "job"}, None)
+        self.assertEqual(result, {"status": "review_expired"})
+        self.assertEqual(set(db.put_item.call_args.kwargs["Item"]), {"report_id","result"})
+        save.assert_not_called()
+        self.assertTrue(states["ExpireReview"]["End"])
 
 
 class Providers(unittest.TestCase):

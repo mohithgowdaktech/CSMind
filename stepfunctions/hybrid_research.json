@@ -39,7 +39,7 @@
     "LiveSearch": {
       "Type": "Task",
       "Resource": "${WebSearchArn}",
-      "Next": "RankPassages",
+      "Next": "ResetScholar",
       "Retry": [
         {
           "ErrorEquals": [
@@ -267,16 +267,26 @@
     "WaitForReviewer": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
-      "TimeoutSeconds": 604800,
+      "TimeoutSeconds": 3600,
       "Parameters": {
         "FunctionName": "${FinishArn}",
         "Payload": {
           "draft.$": "$",
-          "task_token.$": "$$.Task.Token"
+          "task_token.$": "$$.Task.Token",
+          "entered_at.$": "$$.State.EnteredTime"
         }
       },
       "ResultPath": "$.human",
-      "Next": "ReviewDecision"
+      "Next": "ReviewDecision",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": null,
+          "Next": "ExpireReview"
+        }
+      ]
     },
     "ReviewDecision": {
       "Type": "Choice",
@@ -291,9 +301,9 @@
     },
     "ResearchUserFeedback": {
       "Type": "Pass",
-      "InputPath": "$.human.feedback",
-      "ResultPath": "$.query",
-      "Next": "LiveSearch"
+      "Result": 1,
+      "ResultPath": "$.attempt",
+      "Next": "DraftReport"
     },
     "MergeSources": {
       "Type": "Pass",
@@ -349,17 +359,27 @@
     "WaitForScholarDecision": {
       "Type": "Task",
       "Resource": "arn:aws:states:::lambda:invoke.waitForTaskToken",
-      "TimeoutSeconds": 604800,
+      "TimeoutSeconds": 3600,
       "Parameters": {
         "FunctionName": "${FinishArn}",
         "Payload": {
           "draft.$": "$",
           "task_token.$": "$$.Task.Token",
-          "kind": "source"
+          "kind": "source",
+          "entered_at.$": "$$.State.EnteredTime"
         }
       },
       "ResultPath": "$.source_decision",
-      "Next": "ScholarDecision"
+      "Next": "ScholarDecision",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "ResultPath": null,
+          "Next": "ExpireReview"
+        }
+      ]
     },
     "ScholarDecision": {
       "Type": "Choice",
@@ -379,6 +399,24 @@
       },
       "ResultPath": "$.scholar",
       "Next": "RetryScholar"
+    },
+    "ExpireReview": {
+      "Type": "Task",
+      "Resource": "${FinishArn}",
+      "Parameters": {
+        "expired_run_id.$": "$.run_id"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.TaskFailed"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "End": true
     }
   }
 }

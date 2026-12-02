@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitHub Actions access for releases to the existing CSMind Sydney trial
+Parameters:
+  WorkflowArn: {Type: String}
+  WorkflowRoleArn: {Type: String}
+  FunctionArns: {Type: CommaDelimitedList}
+Resources:
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: csmind-github-trial-deploy
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Ref GitHubProvider}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: 'repo:mohithgowdaktech@363428827/CSMind@1476323700:ref:refs/heads/main'
+      Policies:
+        - PolicyName: UpdateTrialCode
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:UpdateStack]
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/csmind-hybrid/*'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::csmind-trial-artifacts-${AWS::AccountId}-${AWS::Region}/ci/*'
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::csmind-trial-artifacts-${AWS::AccountId}-${AWS::Region}/*'
+              - Effect: Allow
+                Action: [lambda:GetFunction, lambda:GetFunctionConfiguration, lambda:UpdateFunctionCode, lambda:ListTags]
+                Resource: !Ref FunctionArns
+              - Effect: Allow
+                Action: [states:DescribeStateMachine, states:UpdateStateMachine, states:ListTagsForResource]
+                Resource: !Ref WorkflowArn
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !Ref WorkflowRoleArn
+                Condition: {StringEquals: {iam:PassedToService: states.amazonaws.com}}
