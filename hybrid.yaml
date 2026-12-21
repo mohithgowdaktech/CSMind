@@ -9,6 +9,11 @@ Parameters:
   Sender: {Type: String, Default: ''}
   Recipient: {Type: String, Default: ''}
   DigestState: {Type: String, Default: DISABLED, AllowedValues: [ENABLED, DISABLED]}
+  AlarmEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    ConstraintDescription: AlarmEmail must be empty or a single email address
 Rules:
   DigestAddresses:
     RuleCondition: !Equals [!Ref DigestState, ENABLED]
@@ -18,12 +23,15 @@ Rules:
 Conditions:
   DigestConfigured: !And [!Not [!Equals [!Ref Sender, '']], !Not [!Equals [!Ref Recipient, '']]]
   UseGroq: !Equals [!Ref LLMBackend, groq]
+  AlarmEmailConfigured: !Not [!Equals [!Ref AlarmEmail, '']]
 Globals:
   Function:
     Runtime: python3.12
     Architectures: [x86_64]
     MemorySize: 256
     Timeout: 180
+    # SAM attaches the X-Ray write policy to the generated roles automatically.
+    Tracing: Active
     CodeUri: .build/hybrid-workers.zip
 Resources:
   VectorBucket:
@@ -151,6 +159,10 @@ Resources:
     Properties:
       StageName: '$default'
       DefaultRouteSettings: {ThrottlingBurstLimit: 5, ThrottlingRateLimit: 2}
+      # Source IP is deliberately excluded: request logs stay free of personal data.
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogs.Arn
+        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","responseLatency":"$context.responseLatency","integrationStatus":"$context.integrationStatus","integrationLatency":"$context.integrationLatency","authorizerStatus":"$context.authorizer.status","errorResponseType":"$context.error.responseType"}'
       Auth:
         DefaultAuthorizer: Cognito
         Authorizers:
@@ -310,6 +322,9 @@ Resources:
     Type: AWS::Serverless::StateMachine
     Properties:
       Type: STANDARD
+      # Step Functions does not receive an X-Ray policy automatically, so the
+      # managed policy is added explicitly below.
+      Tracing: {Enabled: true}
       DefinitionUri: stepfunctions/hybrid_research.json
       DefinitionSubstitutions:
         ScholarArn: !GetAtt Scholar.Arn
@@ -333,6 +348,7 @@ Resources:
             - Effect: Allow
               Action: ['logs:CreateLogDelivery','logs:GetLogDelivery','logs:UpdateLogDelivery','logs:DeleteLogDelivery','logs:ListLogDeliveries','logs:PutResourcePolicy','logs:DescribeResourcePolicies','logs:DescribeLogGroups']
               Resource: '*'
+        - AWSXRayDaemonWriteAccess
       Events:
         Digest:
           Type: Schedule
@@ -340,6 +356,221 @@ Resources:
             Schedule: cron(0 8 * * ? *)
             State: !Ref DigestState
             Input: '{"channel":"digest","topic":"efficient transformers"}'
+  ApiAccessLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: {RetentionInDays: 7}
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties: {DisplayName: CSMind hybrid operational alarms}
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: AlarmEmailConfigured
+    Properties: {TopicArn: !Ref AlarmTopic, Protocol: email, Endpoint: !Ref AlarmEmail}
+  ApiErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-api-5xx'
+      AlarmDescription: The HTTP API returned a 5xx response
+      Namespace: AWS/ApiGateway
+      MetricName: 5XX
+      Dimensions: [{Name: ApiId, Value: !Ref Api}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  HttpErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-api-lambda-errors'
+      AlarmDescription: The FastAPI Lambda raised an unhandled error
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Http}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  WorkflowFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-workflow-failed'
+      AlarmDescription: A research execution failed
+      Namespace: AWS/States
+      MetricName: ExecutionsFailed
+      Dimensions: [{Name: StateMachineArn, Value: !Ref Workflow}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  WorkflowTimedOutAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-workflow-timed-out'
+      AlarmDescription: A research execution exceeded its timeout
+      Namespace: AWS/States
+      MetricName: ExecutionsTimedOut
+      Dimensions: [{Name: StateMachineArn, Value: !Ref Workflow}]
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  ProviderBusyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-provider-busy'
+      AlarmDescription: The model provider returned 429 or 5xx repeatedly
+      Namespace: CSMind/Hybrid
+      MetricName: ProviderBusy
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  CrossrefUnavailableAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-crossref-unavailable'
+      AlarmDescription: Crossref could not complete a source check
+      Namespace: CSMind/Hybrid
+      MetricName: CrossrefFailure
+      Dimensions: [{Name: Status, Value: unavailable}]
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  OperationsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${AWS::StackName}-operations'
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "HTTP API",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "view": "timeSeries",
+                "stacked": false,
+                "metrics": [
+                  ["AWS/ApiGateway", "Count", "ApiId", "${Api}", {"label": "Requests"}],
+                  [".", "4XX", ".", ".", {"label": "4XX"}],
+                  [".", "5XX", ".", ".", {"label": "5XX"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "Step Functions executions",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/States", "ExecutionsStarted", "StateMachineArn", "${Workflow}", {"label": "Started"}],
+                  [".", "ExecutionsSucceeded", ".", ".", {"label": "Succeeded"}],
+                  [".", "ExecutionsFailed", ".", ".", {"label": "Failed"}],
+                  [".", "ExecutionsTimedOut", ".", ".", {"label": "Timed out"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda errors",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "Sum",
+                "metrics": [
+                  ["AWS/Lambda", "Errors", "FunctionName", "${Http}", {"label": "Http"}],
+                  [".", ".", ".", "${Scholar}", {"label": "Scholar"}],
+                  [".", ".", ".", "${Supervisor}", {"label": "Supervisor"}],
+                  [".", ".", ".", "${WebSearch}", {"label": "WebSearch"}],
+                  [".", ".", ".", "${Rag}", {"label": "Rag"}],
+                  [".", ".", ".", "${Evidence}", {"label": "Evidence"}],
+                  [".", ".", ".", "${Actions}", {"label": "Actions"}],
+                  [".", ".", ".", "${Evaluator}", {"label": "Evaluator"}],
+                  [".", ".", ".", "${Finish}", {"label": "Finish"}],
+                  [".", ".", ".", "${MiniLM}", {"label": "MiniLM"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "Latency p95 (milliseconds)",
+                "region": "${AWS::Region}",
+                "period": 300,
+                "stat": "p95",
+                "metrics": [
+                  ["AWS/ApiGateway", "IntegrationLatency", "ApiId", "${Api}", {"label": "API integration"}],
+                  ["AWS/Lambda", "Duration", "FunctionName", "${Http}", {"label": "Http"}],
+                  [".", ".", ".", "${Evidence}", {"label": "Evidence"}],
+                  [".", ".", ".", "${Actions}", {"label": "Actions"}],
+                  [".", ".", ".", "${Evaluator}", {"label": "Evaluator"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "Token usage by role",
+                "region": "${AWS::Region}",
+                "period": 3600,
+                "stat": "Sum",
+                "metrics": [
+                  ["CSMind/Hybrid", "TokensUsed", "Role", "supervisor", {"label": "supervisor"}],
+                  [".", ".", "Role", "web_search", {"label": "web_search"}],
+                  [".", ".", "Role", "rag", {"label": "rag"}],
+                  [".", ".", "Role", "cs_actions", {"label": "cs_actions"}],
+                  [".", ".", "Role", "evaluator", {"label": "evaluator"}]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "Quality and reliability",
+                "region": "${AWS::Region}",
+                "period": 3600,
+                "metrics": [
+                  ["CSMind/Hybrid", "ReviewScore", "Attempt", "1", {"stat": "Average", "label": "First-pass score"}],
+                  [".", ".", "Attempt", "2", {"stat": "Average", "label": "Second-pass score"}],
+                  [".", "ProviderBusy", {"stat": "Sum", "label": "Provider busy"}],
+                  [".", "CrossrefFailure", "Status", "unavailable", {"stat": "Sum", "label": "Crossref unavailable"}],
+                  [".", "ReviewWaitStarted", "Kind", "report", {"stat": "Sum", "label": "Report reviews"}],
+                  [".", ".", "Kind", "source", {"stat": "Sum", "label": "Source reviews"}]
+                ]
+              }
+            }
+          ]
+        }
 Outputs:
   Endpoint: {Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}'}
   WorkflowArn: {Value: !Ref Workflow}

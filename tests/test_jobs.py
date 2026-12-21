@@ -117,6 +117,17 @@ class CloudJobs(unittest.TestCase):
             self.assertEqual(jobs.result(job, "student-one"), {"status": "ready", "answer": "Cited answer"})
             aws.get_object.assert_called_once_with(Bucket="reports", Key="runs/result.md")
 
+    def test_hidden_characters_are_rejected_in_user_input(self):
+        from pydantic import ValidationError
+        for topic in ("graphs\u202e", "gra\u200bphs", "graphs\u0000"):
+            with self.assertRaises(ValidationError):
+                jobs.ResearchRequest(topic=topic)
+        with self.assertRaises(ValidationError):
+            jobs.HumanReview(action="research", feedback="add\u2066 more", revision="a" * 64)
+        self.assertEqual(jobs.HumanReview(action="research", feedback="Line one\nLine two",
+                                          revision="a" * 64).feedback, "Line one\nLine two")
+        self.assertEqual(jobs.ResearchRequest(topic="Graph neural networks?").topic, "Graph neural networks?")
+
     def test_cognito_is_required_on_cloud_routes(self):
         import jwt
         from fastapi.security import HTTPAuthorizationCredentials

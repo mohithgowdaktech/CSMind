@@ -1,10 +1,9 @@
 """Research and evidence evaluation tasks for Step Functions."""
 import json
-import logging
 import os
 
 from app import sources
-from app.services import reasoning, vector_store
+from app.services import guard, observability, reasoning, vector_store
 from app.services.fulltext import COMPARISON, numerical_support
 from app.services.aws import client, save_report, save_session
 from lambdas.workflow import notify
@@ -14,6 +13,19 @@ def review_requests(event):
     return {key: event[field]["feedback"] for key, field in
             (("report_remark", "human"), ("source_remark", "source_decision"))
             if event.get(field, {}).get("feedback")}
+
+
+def report(role, run_id, usage=None, **fields):
+    """Log one worker result and publish its token usage as a single series.
+
+    Only counts and enum-like labels are passed to ``fields``; question text,
+    retrieved passages and model output stay out of CloudWatch.
+    """
+    observability.log(role, run_id, **fields)
+    tokens = [value for value in ((usage or {}).get("inputTokens"), (usage or {}).get("outputTokens"))
+              if value is not None]
+    if tokens:
+        observability.metric("TokensUsed", sum(tokens), "Count", {"Role": role}, run_id=run_id)
 
 
 def supervisor(event, context):
@@ -33,6 +45,7 @@ def supervisor(event, context):
     except ValueError:
         plan = {}
     route = "cached" if plan.get("route") == "cached" and cached else "live"
+    report("supervisor", event["run_id"], usage, route=route, cached=len(cached), topic_chars=len(topic))
     return {**event, "attempt": 1, "route": route, "papers": cached, "warnings": [],
             "query": str(plan.get("query") or topic)[:180], "plan_reason": str(plan.get("reason", ""))[:400],
             "usage": [{"role": "supervisor", **usage}]}
@@ -54,6 +67,8 @@ def web_search(event, context):
             "paper_id": {"S": paper["id"]}, "title": {"S": paper["title"]},
             "abstract": {"S": paper["summary"]}})
     papers = {p["id"]: p for p in fresh + event["papers"]}
+    report("web_search", event["run_id"], usage, sources=len(fresh), merged=len(papers),
+           indexed=count, warnings=len(warnings))
     return {**event, "route": "live", "search_query": query[:180], "papers": list(papers.values())[:18],
             "indexed": count, "warnings": event["warnings"] + warnings,
             "usage": event["usage"] + [{"role": "web_search", **usage}]}
@@ -83,6 +98,7 @@ def rag(event, context):
             combined[identity] = {**existing, "summary": paper["summary"]}
     papers = list(combined.values())[:16]
     if not papers:
+        observability.log("rag", event.get("run_id"), candidates=0, selected=0, kept=0)
         return {**event, "papers": []}
     choices = [{"number": i, "title": p["title"], "excerpt": p["summary"][:380]}
                for i, p in enumerate(papers, 1)]
@@ -98,12 +114,16 @@ def rag(event, context):
     if isinstance(numbers, list):
         indices = (n for n in numbers if type(n) is int and 1 <= n <= len(papers))
         selected = [papers[n - 1] for n in dict.fromkeys(indices)]
-    return {**event, "papers": (selected or papers)[:5],
+    kept = (selected or papers)[:5]
+    report("rag", event["run_id"], usage, candidates=len(papers), selected=len(selected), kept=len(kept))
+    return {**event, "papers": kept,
             "usage": event["usage"] + [{"role": "rag", **usage}]}
 
 
 def draft(event, context):
     if not event["papers"]:
+        observability.log("cs_actions", event.get("run_id"), papers=0, answer_chars=0,
+                          status="no_sources")
         return {**event, "answer": "No supporting sources were retrieved."}
     remarks = review_requests(event)
     answer, usage = reasoning.reason(
@@ -117,6 +137,9 @@ def draft(event, context):
         {"question": event["topic"], "sources": event["papers"], "passages": event.get("passages", []),
          **remarks, "previous_draft": event.get("answer", "") if remarks else "",
          "evidence_types": "Paper summaries are abstract or metadata only. Only passages are full text. Label the evidence used for each citation.", "prior_review": event.get("evaluation")}, 550)
+    report("cs_actions", event["run_id"], usage, papers=len(event["papers"]),
+           passage_count=len(event.get("passages", [])), answer_chars=len(answer),
+           revised=bool(remarks))
     return {**event, "answer": answer,
             "usage": event["usage"] + [{"role": "cs_actions", **usage}]}
 
@@ -157,12 +180,18 @@ def evaluate(event, context):
         urls = [p["id"] for p in event["papers"]] + [p["url"] for p in event.get("passages", [])]
         if not any(url in event["answer"] for url in urls):
             review.update(score=0, reason="The answer omitted citations to retrieved sources.")
+        unsupported = guard.unsupported(event["answer"], event["papers"] + event.get("passages", []))
+        if unsupported:
+            review.update(score=0, reason="The answer cited sources that were not retrieved.")
     review.update(review_requests(event))
     if event.get("scholar"):
         review["source_check"] = {key: event["scholar"][key] for key in
                                   ("provider", "status", "attempt", "count", "reason") if key in event["scholar"]}
     history = event.get("reviews", []) + [review]
-    logging.getLogger().info("run=%s attempt=%s score=%s", event["run_id"], event["attempt"], review["score"])
+    report("evaluator", event["run_id"], usage, attempt=event["attempt"], score=review["score"],
+           papers=len(event["papers"]), passage_count=len(event.get("passages", [])), reviews=len(history))
+    observability.metric("ReviewScore", review["score"], "None", {"Attempt": event["attempt"]},
+                         run_id=event["run_id"])
     return {**event, "evaluation": review, "query": review["query"], "reviews": history,
             "usage": event["usage"] + [{"role": "evaluator", **usage}]}
 
@@ -173,6 +202,7 @@ def finish(event, context):
         result = {"status": "review_expired"}
         client("dynamodb").put_item(TableName=os.environ["DYNAMO_REPORTS_TABLE"],
             Item={"report_id": {"S": event["expired_run_id"]}, "result": {"S": json.dumps(result)}})
+        observability.log("finish", event["expired_run_id"], status="review_expired")
         return result
     if "task_token" in event:
         import hashlib
@@ -189,6 +219,10 @@ def finish(event, context):
         item = {"report_id": {"S": draft["run_id"]}, "token": {"S": token},
                 "revision": {"S": revision}, "preview": {"S": json.dumps(preview)}}
         client("dynamodb").put_item(TableName=os.environ["DYNAMO_REPORTS_TABLE"], Item=item)
+        observability.metric("ReviewWaitStarted", 1, "Count",
+                             {"Kind": "source" if source else "report"}, run_id=draft["run_id"])
+        observability.log("finish", draft["run_id"], status="awaiting_review",
+                          kind="source" if source else "report", expires=preview.get("expires_at"))
         return
     event = dict(event)
     if event.get("human", {}).get("action") == "research":
@@ -200,4 +234,6 @@ def finish(event, context):
     client("s3").put_object(Bucket=os.environ["S3_REPORTS_BUCKET"], Key=audit_key,
                             ContentType="application/json", Body=json.dumps(event).encode())
     result = notify({**event, "answer_key": key}, context)
+    observability.log("finish", event["run_id"], status=result.get("status"), report_key=key,
+                      reviews=len(event["reviews"]), answer_chars=len(event.get("answer", "")))
     return {**result, "reviews": event["reviews"], "usage": event["usage"], "audit_key": audit_key}

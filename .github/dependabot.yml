@@ -1,0 +1,23 @@
+# Weekly update pull requests for the application requirements and the
+# actions used by CI. Lambda-only packages are pinned inside
+# scripts/package_hybrid.py and scripts/package_minilm.py, which Dependabot
+# cannot read; the pip-audit step in build.yml scans those archives instead.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Sydney
+    open-pull-requests-limit: 5
+    groups:
+      aws-sdk:
+        patterns: [boto3, botocore, s3transfer]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Sydney
+    open-pull-requests-limit: 5

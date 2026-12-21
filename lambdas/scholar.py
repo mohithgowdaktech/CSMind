@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 
 
 from app import sources
+from app.services import observability
 from app.services.aws import client
 
 
@@ -37,8 +38,13 @@ def check(event):
                        ConditionExpression="attribute_not_exists(next_ms) OR next_ms <= :cutoff",
                        ExpressionAttributeValues={":until": {"N": str(deadline)}, ":cutoff": {"N": str(cutoff)}})
     def unavailable(reason, delay):
-        return {"status": "retry" if attempt < 3 and delay <= 60 else "unavailable",
-                "provider": "Crossref", "reason": reason, "delay": delay, "attempt": attempt, "papers": []}
+        status = "retry" if attempt < 3 and delay <= 60 else "unavailable"
+        # Reasons are a small fixed set, so the failure count stays one series.
+        observability.metric("CrossrefFailure", 1, "Count", {"Status": status})
+        observability.log("scholar", event.get("run_id"), status=status, attempt=attempt,
+                          delay=delay, failure=reason)
+        return {"status": status, "provider": "Crossref", "reason": reason, "delay": delay,
+                "attempt": attempt, "papers": []}
     try:
         reserve(now + 1100, now)
     except db.exceptions.ConditionalCheckFailedException:
@@ -61,4 +67,6 @@ def check(event):
         return unavailable(f"Crossref HTTP {exc.code}", 61 if exc.code in (400,401,403) else 8)
     except (URLError, TimeoutError, ValueError, KeyError):
         return unavailable("Crossref response unavailable", 8)
+    observability.log("scholar", event.get("run_id"), status="checked", attempt=attempt,
+                      papers=len(papers))
     return {"status": "checked", "attempt": attempt, "papers": papers, "count": len(papers), "provider": "Crossref"}

@@ -162,6 +162,18 @@
     "SaveReport": {
       "Type": "Task",
       "Resource": "${FinishArn}",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
       "End": true
     },
     "ChooseSource": {
@@ -218,6 +230,18 @@
             "CheckScholar": {
               "Type": "Task",
               "Resource": "${ScholarArn}",
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.TooManyRequestsException",
+                    "Lambda.ServiceException",
+                    "ThrottlingException"
+                  ],
+                  "IntervalSeconds": 4,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2
+                }
+              ],
               "End": true
             }
           }
@@ -348,6 +372,18 @@
       "Type": "Task",
       "Resource": "${ScholarArn}",
       "ResultPath": "$.scholarResponse",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.TooManyRequestsException",
+            "Lambda.ServiceException",
+            "ThrottlingException"
+          ],
+          "IntervalSeconds": 4,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
       "Next": "UnwrapScholar"
     },
     "UnwrapScholar": {
