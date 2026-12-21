@@ -1,6 +1,7 @@
 """Research and evidence evaluation tasks for Step Functions."""
 import json
 import os
+import re
 
 from app import sources
 from app.services import guard, observability, reasoning, vector_store
@@ -120,23 +121,68 @@ def rag(event, context):
             "usage": event["usage"] + [{"role": "rag", **usage}]}
 
 
+# Citation forms the drafting model uses instead of the labels it was given:
+# [S1] or [S2, S4], 【1】 or 【1†source】, and "(source: passage 4, abstract)".
+CITATION = re.compile(
+    r"\s*(?:\[\s*S\d+(?:\s*[,;]\s*S?\d+)*\s*\]"
+    r"|【[^】]{0,40}】"
+    r"|\(\s*sources?\s*:\s*(?:passages?|sources?|papers?)\s+\d+[^()]{0,80}\))", re.I)
+
+
+def labelled(papers, passages):
+    """Number every source S1, S2, ... so the model can cite it by label."""
+    items = [{"label": f"S{n}", **paper} for n, paper in enumerate(papers, 1)]
+    return items, [{"label": f"S{len(items) + n}", **passage} for n, passage in enumerate(passages, 1)]
+
+
+def link_citations(answer, papers, passages):
+    """Replace citation labels with the URLs of the sources they name.
+
+    Small models often ignore an instruction to copy URLs exactly, and the
+    evaluator scores an answer without source URLs as zero. Linking in code
+    makes every citation point at a source the job actually retrieved; a
+    label that names no source is left as written.
+    """
+    numbered = [p["id"] for p in papers] + [p["url"] for p in passages]
+
+    def urls(text):
+        passage = re.search(r"passages?\s+((?:\d+\s*(?:,|and|&)?\s*)+)", text, re.I)
+        bracket = re.match(r"\s*【\s*(\d+)", text)
+        if passage:
+            pool, numbers = [p["url"] for p in passages], passage.group(1)
+        elif bracket:  # 【2†L5-L9】 names source 2; the rest is a line range
+            pool, numbers = numbered, bracket.group(1)
+        else:
+            pool, numbers = numbered, text
+        found = [pool[n - 1] for n in map(int, re.findall(r"\d+", numbers)) if 1 <= n <= len(pool)]
+        return list(dict.fromkeys(found))
+
+    def swap(match):
+        found = urls(match.group(0))
+        return " " + " ".join(found) if found else match.group(0)
+    return CITATION.sub(swap, answer)
+
+
 def draft(event, context):
     if not event["papers"]:
         observability.log("cs_actions", event.get("run_id"), papers=0, answer_chars=0,
                           status="no_sources")
         return {**event, "answer": "No supporting sources were retrieved."}
     remarks = review_requests(event)
+    papers, passages = labelled(event["papers"], event.get("passages", []))
     answer, usage = reasoning.reason(
         "Answer the specific question directly using the supplied evidence. For feasibility, identify "
         "a concrete application and explain how it works. Distinguish evidence of use from evidence of superiority. "
-        "For quantitative comparisons use only full-text passages. Cite the paper id URL or passage URL exactly "
-        "and name the table or section. Include units, baseline and conditions; omit numbers when evidence "
+        "For quantitative comparisons use only full-text passages. Cite each claim with the label of its "
+        "source or passage in square brackets, such as [S1] or [S2, S4], and name the table or section. "
+        "Do not write URLs. Include units, baseline and conditions; omit numbers when evidence "
         "is missing or settings differ. When revising, address the reviewer remarks explicitly. "
         "Use the previous draft for context only. Cite evidence for corrections and identify anything "
         "the available sources cannot establish. Avoid numbered lists.",
-        {"question": event["topic"], "sources": event["papers"], "passages": event.get("passages", []),
+        {"question": event["topic"], "sources": papers, "passages": passages,
          **remarks, "previous_draft": event.get("answer", "") if remarks else "",
          "evidence_types": "Paper summaries are abstract or metadata only. Only passages are full text. Label the evidence used for each citation.", "prior_review": event.get("evaluation")}, 550)
+    answer = link_citations(answer, event["papers"], event.get("passages", []))
     report("cs_actions", event["run_id"], usage, papers=len(event["papers"]),
            passage_count=len(event.get("passages", [])), answer_chars=len(answer),
            revised=bool(remarks))
@@ -211,7 +257,10 @@ def finish(event, context):
         revision = hashlib.sha256(token.encode()).hexdigest()
         source = event.get("kind") == "source"
         preview = {"kind": "source", "answer": "Crossref could not complete this check: " + draft["scholar"]["reason"],
-                   "reviews": []} if source else {"kind": "report", "answer": draft["answer"], "reviews": draft["reviews"]}
+                   "reviews": []} if source else {"kind": "report", "answer": draft["answer"], "reviews": draft["reviews"],
+                      # The review screen lists and checks sources, so send them with the draft.
+                      "papers": [{"title": p.get("title", ""), "id": p["id"]} for p in draft.get("papers", [])][:10],
+                      "passages": draft.get("passages", [])[:8]}
         if "entered_at" in event:
             from datetime import datetime, timedelta
             entered = datetime.fromisoformat(event["entered_at"].replace("Z", "+00:00"))

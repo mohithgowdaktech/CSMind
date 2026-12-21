@@ -204,3 +204,46 @@ class Providers(unittest.TestCase):
             self.assertEqual(vector_store.index_sources([PAPER]), 0)
             embed.assert_called_once_with([NEW["title"] + "\n" + NEW["summary"]])
             self.assertEqual(service.put_vectors.call_args.kwargs["vectors"][0]["metadata"], NEW)
+
+
+class CitationLinking(unittest.TestCase):
+    PASSAGE = {"url": "https://arxiv.org/abs/2402.00002", "location": "Table 2", "text": "Peak memory fell to 4 GB."}
+
+    def test_label_forms_become_retrieved_urls(self):
+        papers, passages = [PAPER, NEW], [self.PASSAGE]
+        cases = {
+            "Tiling saves memory [S1].": "Tiling saves memory " + PAPER["id"] + ".",
+            "Both agree [S1, S2].": "Both agree " + PAPER["id"] + " " + NEW["id"] + ".",
+            "It is faster【2】.": "It is faster " + NEW["id"] + ".",
+            "It is faster【1†L5-L9】.": "It is faster " + PAPER["id"] + ".",
+            "Peak memory fell (source: passage 1, Table 2).": "Peak memory fell " + self.PASSAGE["url"] + ".",
+            "Unknown label [S9].": "Unknown label [S9].",
+            "A [link](https://example.org) and [note].": "A [link](https://example.org) and [note].",
+        }
+        for written, linked in cases.items():
+            self.assertEqual(showcase.link_citations(written, papers, passages), linked)
+
+    def test_labelled_draft_is_linked_and_passes_the_citation_gate(self):
+        event = {"run_id": "job", "attempt": 1, "topic": "efficient attention", "papers": [PAPER],
+                 "passages": [self.PASSAGE], "usage": []}
+        with patch.object(reasoning, "reason", side_effect=[
+                ("Tiling saves memory [S1]; peak memory fell (source: passage 1, Table 2).", {}),
+                (json.dumps({"score": 0.9, "reason": "supported", "query": "q"}), {})]) as model:
+            drafted = showcase.draft(event, None)
+            reviewed = showcase.evaluate(drafted, None)
+        sent = model.call_args_list[0].args[1]
+        self.assertEqual([s["label"] for s in sent["sources"]], ["S1"])
+        self.assertEqual([p["label"] for p in sent["passages"]], ["S2"])
+        self.assertIn(PAPER["id"], drafted["answer"])
+        self.assertIn(self.PASSAGE["url"], drafted["answer"])
+        self.assertEqual(reviewed["evaluation"]["score"], 0.9)
+
+    def test_review_preview_carries_sources(self):
+        aws = MagicMock()
+        draft = {"run_id": "job", "answer": "Draft " + PAPER["id"], "reviews": [{"score": 0.4}],
+                 "papers": [PAPER], "passages": [self.PASSAGE]}
+        with patch.dict(os.environ, DYNAMO_REPORTS_TABLE="reports"), patch.object(showcase, "client", return_value=aws):
+            showcase.finish({"task_token": "token", "draft": draft, "run_id": "job"}, None)
+        preview = json.loads(aws.put_item.call_args.kwargs["Item"]["preview"]["S"])
+        self.assertEqual(preview["papers"], [{"title": PAPER["title"], "id": PAPER["id"]}])
+        self.assertEqual(preview["passages"], [self.PASSAGE])
