@@ -2,4 +2,4 @@ fastapi
 uvicorn
 boto3
 beautifulsoup4>=4.12,<5
-PyJWT[crypto]>=2.8,<3
+PyJWT[crypto]>=2.15.1,<3
