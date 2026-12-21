@@ -68,7 +68,7 @@ input:focus-visible{outline:3px solid #0071e3;outline-offset:3px}
 .copybar{display:flex;gap:8px;flex-wrap:wrap}.copybar button{font-size:13px;padding:7px 13px;border-radius:20px}.copybar button.primary{color:#fff}
 .answer-body p{margin:12px 0}.cite{font-size:.72em;vertical-align:super;line-height:0;margin-left:1px}.cite a{text-decoration:none;font-weight:600;padding:0 1px}.cite a:hover{text-decoration:underline}
 .refs-block{margin-top:22px;padding-top:12px;border-top:1px solid var(--line)}.refs-block h3{font-size:15px;margin:0 0 8px}.refs{margin:0;padding-left:28px}.refs li{margin:7px 0;line-height:1.45}.refs li:target{background:#fff6d6;border-radius:6px}.refs small{display:block;color:var(--muted);font:12px system-ui;overflow-wrap:anywhere}
-.sample-note{margin:12px 0 0;padding:9px 14px;border-radius:12px;background:#fff6e0;color:#6b4a00;font-size:13px;font-weight:600}.integrity{margin:18px 0 0;padding:10px 14px;border-radius:12px;background:#f4f6fb;color:#454a57;font-size:13px}
+.sample-note{margin:12px 0 0;padding:9px 14px;border-radius:12px;background:#fff6e0;color:#6b4a00;font-size:13px;font-weight:600}.table-wrap{overflow-x:auto;margin:14px 0}.table-wrap table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.45}.table-wrap th,.table-wrap td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}.table-wrap th{background:#f4f6fb;font-weight:600}.integrity{margin:18px 0 0;padding:10px 14px;border-radius:12px;background:#f4f6fb;color:#454a57;font-size:13px}
 </style></head><body><header><div><a class="brand" href="#home"><span class="mark" aria-hidden="true">&#8767;</span> CSMind</a><nav aria-label="Main navigation"><a href="#workspace">Workspace</a><span id="mode" class="tag">Workflow preview</span><button id="auth" hidden>Sign in</button></nav></div></header>
 <section id="landing" aria-labelledby="landing-title"><div class="hero"><div><h1 id="landing-title">Find the paper.<br><em>Check the claim.</em></h1><p>Ask a computer science question and follow the answer back to the papers and passages that support it.</p><div class="ctas"><a class="primary" href="#workspace">Open workspace &rarr;</a><button id="demo">Try the example</button></div></div>
 <article class="paper-stage"><div class="paper-card"><div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div><small>Example paper &middot; Computer vision</small><h2>HTNet for micro-expression recognition</h2><blockquote>Can a hierarchical transformer recognize subtle facial movements?</blockquote><p>HTNet learns motion within eye and lip regions, then combines evidence across the face.</p><a href="https://arxiv.org/abs/2307.14637" target="_blank" rel="noopener">Read the paper &nearr;</a></div></article></div>
@@ -319,6 +319,15 @@ tabs.forEach((tab,i)=>{
 });
 function append(parent,tag,text){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
 function link(parent,url,label){try{if(!['http:','https:'].includes(new URL(url).protocol))return}catch{return}const a=append(parent,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a}
+// Show LaTeX that models write, such as \(O(L^{2})\) or \(QK^{\top}\), as readable text.
+const SUPERSCRIPT={0:'⁰',1:'¹',2:'²',3:'³',4:'⁴',5:'⁵',6:'⁶',7:'⁷',8:'⁸',9:'⁹',n:'ⁿ',T:'ᵀ','+':'⁺','-':'⁻'};
+function tex(t){
+ return t.replace(/\\(?:top|intercal)\b/g,'T').replace(/\\times\b/g,'×').replace(/\\cdot\b/g,'·').replace(/\\leq?\b/g,'≤').replace(/\\geq?\b/g,'≥').replace(/\\approx\b/g,'≈').replace(/\\sim\b/g,'~')
+  .replace(/\\sqrt\{([^}]*)\}/g,'√($1)').replace(/\\(?:mathrm|text|mathbf|mathit|operatorname)\{([^}]*)\}/g,'$1')
+  .replace(/\^\{([^}]*)\}|\^(\w)/g,(m,a,b)=>{const v=a??b;return [...v].every(c=>SUPERSCRIPT[c])?[...v].map(c=>SUPERSCRIPT[c]).join(''):'^'+v})
+  .replace(/_\{([^}]*)\}/g,'_$1').replace(/\\([a-zA-Z]+)/g,'$1').replace(/[{}]/g,'').replace(/\s+/g,' ').trim();
+}
+function mathText(s){return s.replace(/\\\((.+?)\\\)|\\\[(.+?)\\\]/g,(m,a,b)=>tex(a??b))}
 function renderOutput(result){
  const answer=el('answer'), evidence=el('evidence'), checks=el('reviews'), cited=new Set();
  for(const n of [answer,evidence,checks])n.replaceChildren();
@@ -331,9 +340,8 @@ function renderOutput(result){
  const bar=append(head,'div','');bar.className='copybar';
  if(result.sample){const n=append(answer,'p','Sample answer written in advance to show how CSMind presents results. Sign in to research your own question with a live search.');n.className='sample-note'}
  const body=append(answer,'div','');body.className='answer-body';
- for(const line of (result.answer||'').split(/\n+/).filter(Boolean)){
-  const heading=/^#{1,6}\s/.test(line),p=append(body,heading?'h3':'p','');
-  const content=line.replace(/^#{1,6}\s+/,'');
+ const inline=(p,content)=>{
+  content=mathText(content);
   let offset=0,text='';
   for(const match of content.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>\])]+|\*\*([^*]+)\*\*/g)){
    let before=content.slice(offset,match.index);if(!match[2]&&/^https?:/.test(match[0]))before=before.replace(/\s+$/,'');p.append(before);text+=before;offset=match.index+match[0].length;
@@ -347,7 +355,20 @@ function renderOutput(result){
    }
    else if(match[3]){append(p,'strong',match[3]);text+=match[3]}else{p.append(match[0]);text+=match[0]}
   }
-  const rest=content.slice(offset);p.append(rest);text+=rest;plain.push(text);
+  const rest=content.slice(offset);p.append(rest);text+=rest;return text;
+ };
+ const lines=(result.answer||'').split(/\n+/).map(l=>l.trim()).filter(Boolean);
+ for(let i=0;i<lines.length;i++){
+  if(lines[i].startsWith('|')){
+   const rows=[];while(i<lines.length&&lines[i].startsWith('|'))rows.push(lines[i++]);i--;
+   const data=rows.filter(r=>!(/^[|\s:-]+$/.test(r)&&r.includes('-')));
+   if(!data.length)continue;
+   const wrap=append(body,'div','');wrap.className='table-wrap';const table=append(wrap,'table',''),head=table.createTHead(),rowsBody=table.createTBody(),out=[];
+   data.forEach((row,k)=>{const tr=append(k?rowsBody:head,'tr','');out.push(row.replace(/^\||\|$/g,'').split('|').map(cell=>inline(append(tr,k?'td':'th',''),cell.trim())).join(' | '))});
+   plain.push(out.join('\n'));continue;
+  }
+  const heading=/^#{1,6}\s/.test(lines[i]),p=append(body,heading?'h3':'p','');
+  plain.push(inline(p,lines[i].replace(/^#{1,6}\s+/,'')));
  }
  const refLines=[];
  if(refs.size){
