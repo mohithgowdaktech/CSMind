@@ -12,6 +12,7 @@ from io import BytesIO
 from bs4 import BeautifulSoup
 from botocore.exceptions import ClientError
 
+from app.services import guard, observability
 from app.services.aws import client
 from app.services.vector_store import embedding, embeddings
 
@@ -19,6 +20,23 @@ COMPARISON = re.compile(r"compar|benchmark|versus|\bvs\b|accuracy|latency|throug
 PAPER = re.compile(r"https?://(?:www\.)?arxiv\.org/abs/(\d{4}\.\d{4,5}(?:v\d+)?)")
 NUMBER = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*(?:%)?")
 URL = re.compile(r"https?://[^\s)\]>]+")
+
+
+def untrusted(records):
+    """Normalise passages from a paper before they reach a prompt or an index.
+
+    Applied after every load, so passages cached before this defence existed
+    are cleaned too. A passage that is empty once cleaned is dropped.
+    """
+    cleaned = []
+    for record in records or ():
+        if not isinstance(record, dict) or not isinstance(record.get("url"), str):
+            continue
+        text = guard.sanitize(record.get("text"), 1600)
+        if text:
+            cleaned.append({"url": record["url"], "location": guard.sanitize(record.get("location"), 300) or "Paper text",
+                            "text": text})
+    return cleaned
 
 
 def parse(html, url):
@@ -29,25 +47,25 @@ def parse(html, url):
             continue
         section = node.find_parent("section")
         heading = section.find(["h2", "h3", "h4"]) if section else None
-        label = heading.get_text(" ", strip=True) if heading else "Paper text"
+        label = guard.clean(heading.get_text(" ", strip=True)) if heading else "Paper text"
         if "references" in label.lower():
             continue
         holder = node.find_parent("figure") if node.name == "table" else None
         anchor = node.get("id") or (holder or {}).get("id") or (section or {}).get("id")
         link = url + ("#" + anchor if anchor else "")
         if node.name == "p":
-            text = " ".join(node.stripped_strings)
+            text = guard.clean(" ".join(node.stripped_strings))
             if len(text) >= 60:
                 records.append({"url": link, "location": label, "text": text[:1600]})
             continue
         caption = node.find("caption") or (holder.find("figcaption") if holder else None)
-        title = caption.get_text(" ", strip=True) if caption else label
+        title = guard.clean(caption.get_text(" ", strip=True)) if caption else label
         rows = node.find_all("tr")
         if not rows or node.select('[colspan]:not([colspan="1"]), [rowspan]:not([rowspan="1"])'):
             continue  # Complex headers require explicit cell alignment.
-        headers = [c.get_text(" ", strip=True) for c in rows[0].find_all(["th", "td"])]
+        headers = [guard.clean(c.get_text(" ", strip=True)) for c in rows[0].find_all(["th", "td"])]
         for row in rows[1:]:
-            cells = [c.get_text(" ", strip=True) for c in row.find_all(["th", "td"])]
+            cells = [guard.clean(c.get_text(" ", strip=True)) for c in row.find_all(["th", "td"])]
             if len(headers) == len(cells) and cells:
                 text = title + " | " + " | ".join(f"{h}: {v}" for h, v in zip(headers, cells))
                 if len(text) <= 1600:
@@ -77,6 +95,16 @@ def load_paper(identifier):
 
 
 def retrieve(event, context):
+    """Lambda entry point: retrieve passages, then record what was produced."""
+    result = _retrieve(event)
+    observability.log("evidence", event.get("run_id"),
+                      passage_count=len(result.get("passages") or []),
+                      warnings=len(result.get("warnings") or []),
+                      enabled=os.getenv("FULL_TEXT_ENABLED", "true") == "true")
+    return result
+
+
+def _retrieve(event):
     topic = event["topic"]
     result = {**event, "passages": []}
     application_question = re.search(r"\b(can|could|has|have)\b.*\b(used|use|applied|apply|recognition|detection)\b", topic, re.I)
@@ -102,6 +130,7 @@ def retrieve(event, context):
                     records = pdf_passages(pdf)
                 except (URLError, TimeoutError, ValueError, RuntimeError, OSError) as exc:
                     result["warnings"] += [f"PDF unavailable for {paper['id']}: {type(exc).__name__}"]
+        records = untrusted(records)
         ranked = sorted(records, key=lambda r: len(words.intersection(re.findall(r"[a-z]{3,}", r["text"].lower()))), reverse=True)
         for record in ranked[:4]:
             key = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
@@ -154,7 +183,7 @@ def pdf_passages(url):
     try:
         reader = PdfReader(BytesIO(data))
         for i, page in enumerate(reader.pages[:20], 1):
-            text = " ".join((page.extract_text() or "").split())[:12000]
+            text = guard.clean(page.extract_text() or "")[:12000]
             for start in range(0,len(text),1000):
                 records.append({"url": f"{url}#page={i}", "location": f"Page {i}", "text": text[start:start+1100]})
     except PyPdfError as exc:

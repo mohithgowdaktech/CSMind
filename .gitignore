@@ -5,3 +5,6 @@ __pycache__/
 .build/
 .pytest_cache/
 .agents/
+/HANDOFF.md
+/next_steps.md
+.audit/

@@ -8,7 +8,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.services import guard, observability
 
 router = APIRouter(prefix="/jobs", tags=["AWS research workflow"])
 bearer = HTTPBearer()
@@ -38,8 +40,21 @@ def owner(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
     return hashlib.sha256(claims["sub"].encode()).hexdigest()[:24]
 
 
+def visible(text):
+    """Reject control, zero-width and bidirectional characters in user input.
+
+    They have no place in a research question or review note, and they are
+    how text can show one thing to a person and another to the model.
+    """
+    if guard.INVISIBLE.search(text):
+        raise ValueError("Remove hidden or control characters")
+    return text
+
+
 class ResearchRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=180)
+
+    _visible = field_validator("topic")(visible)
 
 
 @router.post("", status_code=202)
@@ -50,6 +65,9 @@ def submit(request: ResearchRequest, user: str = Depends(owner)):
     job = uuid4()
     client("stepfunctions").start_execution(stateMachineArn=os.environ["SFN_WORKFLOW_ARN"],
         name=f"{user}-{job}", input=json.dumps({"topic": request.topic.strip(), "channel": "workspace"}))
+    # The run id is the Step Functions execution name, so logs join to the trace.
+    observability.log("api_submit", f"{user}-{job}", channel="workspace",
+                      topic_chars=len(request.topic))
     return {"job_id": job, "status_url": f"/jobs/{job}"}
 
 
@@ -149,6 +167,8 @@ class HumanReview(BaseModel):
     feedback: str = Field(default="", max_length=1000)
     revision: str = Field(pattern="^[0-9a-f]{64}$")
 
+    _visible = field_validator("feedback")(visible)
+
 
 @router.post("/{job_id}/review", status_code=202)
 def review(job_id: UUID, decision: HumanReview, user: str = Depends(owner)):
@@ -173,4 +193,6 @@ def review(job_id: UUID, decision: HumanReview, user: str = Depends(owner)):
         if exc.response["Error"]["Code"] in {"TaskTimedOut", "InvalidToken", "TaskDoesNotExist"}:
             raise HTTPException(409, "This decision has expired or was already submitted.") from exc
         raise
+    observability.log("api_review", f"{user}-{job_id}", action=decision.action,
+                      source_review=source_review, feedback_chars=len(feedback))
     return {"status": "RUNNING"}

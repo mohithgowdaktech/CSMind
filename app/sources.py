@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 from xml.etree.ElementTree import ParseError
 
 from app.research import search
+from app.services import guard
 
 
 def fetch(url, params=None, headers=None):
@@ -57,7 +58,8 @@ def semantic(topic, key=None):
         ids = row.get("externalIds") or {}
         arxiv = ids.get("ArXiv", "")
         url = "https://arxiv.org/abs/" + arxiv if re.fullmatch(r"\d{4}\.\d{4,5}(v\d+)?", arxiv) else row["url"]
-        papers.append({"id": url[:500], "title": row["title"][:240], "summary": (row.get("abstract") or "")[:1600],
+        papers.append({"id": url[:500], "title": guard.sanitize(row["title"], 240),
+                       "summary": guard.sanitize(row.get("abstract") or "", 1600),
                        "doi": (ids.get("DOI") or "").lower()[:200],
                        "pdf": ((row.get("openAccessPdf") or {}).get("url") or "")[:1500]})
     return papers
@@ -72,8 +74,8 @@ def crossref(topic, contact):
         if not row.get("title") or not row.get("DOI"):
             continue
         doi = row["DOI"].lower()
-        paper = {"id": "https://doi.org/" + doi, "doi": doi, "title": row["title"][0][:240],
-                 "summary": html.unescape(re.sub(r"<[^>]+>", " ", row.get("abstract") or ""))[:1600],
+        paper = {"id": "https://doi.org/" + doi, "doi": doi, "title": guard.sanitize(row["title"][0], 240),
+                 "summary": guard.sanitize(html.unescape(re.sub(r"<[^>]+>", " ", row.get("abstract") or "")), 1600),
                  "source": "Crossref", "pdf": ""}
         if len(papers) < 2:
             try:
@@ -106,8 +108,8 @@ def crossref(topic, contact):
 def wikipedia(topic):
     result = fetch("https://en.wikipedia.org/w/api.php", {
         "action": "query", "format": "json", "list": "search", "srsearch": topic, "srlimit": 3})
-    return [{"id": f"https://en.wikipedia.org/?curid={r['pageid']}", "title": r["title"],
-             "summary": html.unescape(re.sub(r"<[^>]+>", "", r["snippet"]))}
+    return [{"id": f"https://en.wikipedia.org/?curid={r['pageid']}", "title": guard.sanitize(r["title"], 240),
+             "summary": guard.clean(html.unescape(re.sub(r"<[^>]+>", "", r["snippet"])))}
             for r in result["query"]["search"]]
 
 
