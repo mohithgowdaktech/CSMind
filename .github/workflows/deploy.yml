@@ -50,4 +50,7 @@ jobs:
           role-session-name: csmind-${{ github.run_id }}
           allowed-account-ids: '620176731280'
       - name: Deploy the tested artifacts and check the workspace
+        env:
+          # CloudFormation service role from infrastructure/github-deploy.yaml.
+          CSMIND_STACK_ROLE_ARN: arn:aws:iam::620176731280:role/csmind-cfn-hybrid-deploy
         run: python scripts/deploy_trial.py
