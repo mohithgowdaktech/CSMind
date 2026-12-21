@@ -33,6 +33,16 @@ Resources:
                 Action: [cloudformation:DescribeStacks, cloudformation:UpdateStack]
                 Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/csmind-hybrid/*'
               - Effect: Allow
+                # hybrid.yaml uses the SAM transform, so UpdateStack must be
+                # allowed to create a change set against it.
+                Action: cloudformation:CreateChangeSet
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:aws:transform/Serverless-2016-10-31'
+              - Effect: Allow
+                # Read-only: CloudFormation resolves each function's role ARN
+                # when it updates the function code.
+                Action: iam:GetRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/csmind-hybrid-*'
+              - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub 'arn:${AWS::Partition}:s3:::csmind-trial-artifacts-${AWS::AccountId}-${AWS::Region}/ci/*'
               - Effect: Allow
