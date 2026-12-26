@@ -241,11 +241,15 @@ def execute(db, query, who, known):
         if metric(name).additive:
             totals[name] = [sum(r[name] or 0 for r in rows), sum(r.get(f"{name}_previous") or 0 for r in rows) if earlier else None]
     total = len(rows)
+    ranking = None
+    if query.dimensions and not timed:
+        ranking = f"{'largest rise' if rising else 'largest fall'} first" if earlier else f"{'highest' if rising else 'lowest'} first"
+        ranking = f"All {total} groups were ranked by {metric(query.metrics[0]).label.lower()}, {ranking}. The top {min(total, query.limit)} are listed."
     if total > query.limit:
         notes.append(f"Showing {query.limit} of {total} groups.")
     if all(row[name] is None for row in rows for name in query.metrics):
         raise access.QueryError("No matching records")
-    return {"metrics": query.metrics, "dimensions": query.dimensions, "filters": filters, "rows": rows[:query.limit], "totals": totals,
+    return {"metrics": query.metrics, "dimensions": query.dimensions, "filters": filters, "rows": rows[:query.limit], "totals": totals, "ranking": ranking,
             "period": [start.isoformat(), end.isoformat()],
             "previous_period": [d.isoformat() for d in previous] if previous and earlier else None,
             "statements": statements, "notes": notes}

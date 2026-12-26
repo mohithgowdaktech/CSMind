@@ -138,7 +138,7 @@ def brief(evidence):
             data = item["data"]
             units = {n: semantic.metric(n).unit for n in data["metrics"]}
             entry |= {"units": units, "filters": data["filters"], "period": data["period"], "compared_with": data["previous_period"],
-                      "rows": [readable(r, data) for r in data["rows"][:15]], "notes": data["notes"]}
+                      "rows": [readable(r, data) for r in data["rows"][:15]], "ranking": data["ranking"], "notes": data["notes"]}
         elif item["kind"] == "sql":
             entry |= {"purpose": item["label"], "columns": item["data"]["columns"], "rows": item["data"]["rows"][:15]}
         else:

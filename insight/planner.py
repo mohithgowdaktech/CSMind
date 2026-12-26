@@ -9,7 +9,7 @@ import json
 import re
 from datetime import date, timedelta
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from insight import access, semantic
 from insight.semantic import MetricQuery, add_months, month_end
@@ -28,6 +28,12 @@ class Plan(BaseModel):
     sql: list[SqlQuery] = Field(default_factory=list, max_length=1)
     clarification: str | None = Field(default=None, max_length=300)
 
+    @field_validator("metrics", "documents", "sql", mode="before")
+    @classmethod
+    def listed(cls, value):
+        """Models often send null for "none" and a bare item for "one". Neither is ambiguous."""
+        return [] if value in (None, "", {}) else value if isinstance(value, list) else [value]
+
 
 class PlanError(ValueError):
     """The plan was not usable. The message goes back to the model."""
@@ -35,12 +41,13 @@ class PlanError(ValueError):
 
 INSTRUCTION = """You are the planning agent of a retail analytics platform. Turn the question into a JSON plan. Do not answer it.
 Return one JSON object with these keys:
-"metrics": up to 3 objects {"metrics": [names], "dimensions": [0-2 names], "filters": {dimension: [values]}, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD", "compare": "none"|"previous_period"|"previous_year", "sort": "desc"|"asc"|"largest_change", "limit": 1-100}
-"documents": up to 3 short search queries for policies, reviews, incidents and contracts
-"sql": at most 1 object {"purpose": text, "sql": one SQLite SELECT}. Use it only when the metrics cannot express the question
+"metrics": a list of up to 3 objects {"metrics": [names], "dimensions": [0-2 names], "filters": {dimension: [values]}, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD", "compare": "none"|"previous_period"|"previous_year", "sort": "desc"|"asc"|"largest_change", "limit": 1-100}
+"documents": a list of up to 3 short search queries for policies, reviews, incidents and contracts
+"sql": a list, normally []. Only when the metrics cannot express the question, it holds one object {"purpose": text, "sql": one SQLite SELECT}
 "clarification": a question for the user, only when nothing can be planned; otherwise null
 Rules:
 - Use only metric names, dimensions and filter values in the supplied catalogue. Dates must lie inside the data coverage. "Latest" and "last" are relative to the end of the coverage.
+- Set the period with start and end. Never filter on month or quarter.
 - With a comparison, sort orders groups by their change: "asc" puts the biggest falls first, "desc" the biggest rises.
 - For "why" questions plan one metrics object without dimensions, one broken down by the most useful dimension, both with a comparison, and a documents query naming the region, product and period.
 - For policy, contract or process questions use documents only.

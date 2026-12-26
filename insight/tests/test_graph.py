@@ -39,6 +39,18 @@ class GraphTest(unittest.TestCase):
         self.assertEqual((result["status"], result["answer"], result["mode"]), ("answered", good, {"planner": "model", "writer": "model"}))
         self.assertEqual(result["tokens"], {"input": 20, "output": 10})
 
+    def test_plan_shapes_a_real_model_sends_are_accepted(self):
+        for shape in ({"sql": None}, {"sql": {}, "documents": None}, {"metrics": PLAN["metrics"][0]}):
+            with self.subTest(shape):
+                result, _ = self.ask(replies=[{**PLAN, **shape}, "Revenue was $63,218 [M1]."])
+                self.assertEqual(result["mode"]["planner"], "model")
+
+    def test_status_comes_from_the_final_draft(self):
+        plan = {"metrics": [], "documents": ["staff numbers in stores"], "sql": [], "clarification": None}
+        with patch.object(writer, "template", return_value=writer.NO_ANSWER):
+            result, _ = self.ask("How many staff?", replies=[plan, "There are 900 staff.", "There are 900 staff."])
+        self.assertEqual((result["answer"], result["status"]), (writer.NO_ANSWER, "no_evidence"))
+
     def test_invalid_plan_is_repaired_once_with_the_error(self):
         bad = {**PLAN, "metrics": [{**PLAN["metrics"][0], "metrics": ["sales_total"]}]}
         result, calls = self.ask(replies=[bad, PLAN, "Revenue was $63,218 [M1]."])

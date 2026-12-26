@@ -108,7 +108,7 @@ def plan(state: State, runtime: Runtime[Context]):
                 break
             except planner.PlanError as exc:
                 data["fix_this_error"] = str(exc)[:500]
-                detail["repaired"] = True
+                detail["repaired"] = str(exc)[:200]
             except ModelUnavailable as exc:
                 detail["fallback"] = str(exc)
                 break
@@ -277,8 +277,9 @@ def verify(state: State):
     empty = state["written_by"] == "template" and state["answer"] == writer.NO_ANSWER
     problems = [] if empty or state.get("status") == "clarify" else writer.verify(state["answer"], state["final_evidence"])
     statuses = {e["status"] for e in state["final_evidence"]}
-    status = state.get("status") or ("no_evidence" if empty else "answered" if statuses == {"ok"} else "partial" if "ok" in statuses else "denied" if "denied" in statuses else "no_evidence")
-    return {"problems": problems, "status": status, "trace": [step("Verifier", started, problems=len(problems))]}
+    # Only "clarify" is final. Any other status belongs to an earlier, rejected draft.
+    status = "clarify" if state.get("status") == "clarify" else ("no_evidence" if empty else "answered" if statuses == {"ok"} else "partial" if "ok" in statuses else "denied" if "denied" in statuses else "no_evidence")
+    return {"problems": problems, "status": status, "trace": [step("Verifier", started, problems=len(problems), **({"reasons": problems[:4]} if problems else {}))]}
 
 
 def after_verify(state: State):

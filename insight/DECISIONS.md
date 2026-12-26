@@ -52,7 +52,7 @@ Each record includes the hash of the one before, so an edit or deletion breaks t
 
 | Gap | What I would do |
 | --- | --- |
-| Model quality is not measured | Run the holdout with the model, label real user questions, and gate releases on both |
+| Model planning is not measured (the first live run was spoiled by a since-fixed defect) | Repeat the run, write a fresh holdout from real user questions, and gate releases on it |
 | Not deployed or load tested | Deploy to a staging account, measure cold starts and p95, and add provisioned concurrency if needed |
 | Answers must finish within the 30-second gateway limit | Move long questions to a job endpoint, as CSMind research already does |
 | A failed batch blocks the ones after it | Keep the ordering, which corrections rely on, and add a replay tool and an on-call runbook |

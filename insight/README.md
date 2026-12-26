@@ -92,7 +92,7 @@ Results **without a language model**:
 | Retrieval with reranking | recall@5 0.96, MRR 0.92 |
 
 - **The holdout score is the honest one.** The rules planner handles phrasing it was built for and misses paraphrases such as "take" for revenue. That is why the model plans in normal use and the rules are the fallback. The first holdout run scored 12. I fixed the one security failure it exposed and left the other misses in place.
-- **The model path has not been scored yet.** Its control flow is tested with a scripted model. Run `python -m insight.evaluate --llm` with a key to measure it.
+- **Model planning is not measured yet.** The first live run on the holdout, with `gpt-oss-20b`, also scored 13 of 21, but a defect sent 17 of the 21 questions to the rules planner ([details](eval/results-model.md)). The run did show the model writing cited answers, and the verifier rejecting drafts it could not support. The defect is fixed and has a regression test. The holdout has now informed fixes, so a fresh set is needed for an unbiased score.
 - **Reranking barely wins here.** Dense search alone scores MRR 0.91 and is far faster. With about 100 passages, the gap is roughly one query. The ablation stays in the report so the choice can be revisited on a real corpus.
 
 ## Tests

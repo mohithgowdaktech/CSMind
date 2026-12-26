@@ -40,6 +40,10 @@ class SemanticTest(unittest.TestCase):
                               start="2026-10-01", end="2026-10-31", compare="previous_year", sort="largest_change")["rows"]
         self.assertEqual(rows[0]["gross_margin_change"], min(r["gross_margin_change"] for r in rows))
 
+    def test_a_cut_ranking_says_so(self):
+        result = self.run_query(metrics=["revenue"], dimensions=["region"], limit=1)
+        self.assertEqual(result["ranking"], "All 4 groups were ranked by revenue, highest first. The top 1 are listed.")
+
     def test_bad_requests_are_rejected_before_sql(self):
         for fields in (dict(metrics=["profit"]), dict(metrics=["out_of_stock_rate"], dimensions=["segment"]),
                        dict(metrics=["revenue"], start="2026-09-30", end="2026-07-01"), dict(metrics=["revenue"], drop="x"),
