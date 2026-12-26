@@ -103,7 +103,7 @@ insight/.venv/Scripts/python -m unittest discover -s insight/tests -t .
 
 ## Deploy to AWS
 
-The template passes `cfn-lint`, but this stack **has not been deployed yet**. It is separate from `csmind-hybrid`. The Groq key must exist in SSM at `/csmind/groq/api-key`.
+This stack was first deployed to Sydney on 26 December 2026 and loaded all three sample batches. Asking questions through a signed-in session there has not been tested yet. It is separate from `csmind-hybrid`. The Groq key must exist in SSM at `/csmind/groq/api-key`.
 
 ```powershell
 insight/.venv/Scripts/python -m insight.package
@@ -118,4 +118,14 @@ aws s3 cp insight/var/landing/0001_history s3://<data-bucket>/landing/0001_histo
 aws s3 cp insight/var/landing/0001_history/manifest.json s3://<data-bucket>/landing/0001_history/manifest.json
 ```
 
-Then create users in the Cognito pool and add each one to a group: `executive`, `analyst`, `auditor` or `manager-<region>`. A user in no group has no access.
+Wait for each batch to load before sending the next: `current.json` in the bucket names the live version.
+
+Then create users in the Cognito pool and add each one to a group: `executive`, `analyst`, `auditor` or `manager-<region>`. A user in no group has no access. The sign-in page does not handle temporary passwords, so set a permanent one:
+
+```powershell
+aws cognito-idp admin-create-user --user-pool-id <pool-id> --username <email> --message-action SUPPRESS --user-attributes Name=email,Value=<email> Name=email_verified,Value=true
+aws cognito-idp admin-add-user-to-group --user-pool-id <pool-id> --username <email> --group-name executive
+aws cognito-idp admin-set-user-password --user-pool-id <pool-id> --username <email> --permanent --password (Read-Host "New password")
+```
+
+To remove it, delete the stack. The data bucket and audit table are kept on purpose and must be deleted separately.

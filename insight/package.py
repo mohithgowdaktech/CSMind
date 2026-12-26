@@ -8,11 +8,12 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from insight import config, models
 
 ROOT = config.HERE.parent
-LIMIT = 250 * 1024 ** 2
+LIMIT = 250 * 1024 ** 2  # Lambda's limit on the unpacked size
 SKIP = {"bin", "tests", "__pycache__"}
 # Never imported at run time: the hub client is only for Tokenizer.from_pretrained, and
 # zstandard ships two backends but CPython uses backend_c. CI imports the finished archive.
-UNUSED = ("hf_xet", "huggingface_hub", "zstandard/_cffi")
+UNUSED = ("hf_xet", "huggingface_hub", "zstandard/_cffi", "onnxruntime/transformers", "onnxruntime/quantization", "onnxruntime/tools",
+          "sympy", "mpmath", "isympy", "coloredlogs", "humanfriendly")
 SOURCES = ["app/**/*.py", "insight/*.py", "insight/models.sha256.json", "insight/models/**/*", "insight/web/dist/**/*"]
 
 

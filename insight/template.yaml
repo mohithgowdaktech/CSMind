@@ -13,7 +13,6 @@ Globals:
   Function:
     Runtime: python3.12
     Architectures: [x86_64]
-    CodeUri: ../.build/insight.zip
     Tracing: Active
     Environment:
       Variables:
@@ -23,7 +22,7 @@ Resources:
   # Holds landing batches, snapshots and the pointer. Versioning protects the pointer.
   Data:
     Type: AWS::S3::Bucket
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       # A fixed name avoids a circular reference between the bucket notification and the function.
@@ -51,7 +50,7 @@ Resources:
       SSESpecification: {SSEEnabled: true}
   AuditTrail:
     Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
+    DeletionPolicy: RetainExceptOnCreate
     UpdateReplacePolicy: Retain
     Properties:
       BillingMode: PAY_PER_REQUEST
@@ -103,6 +102,8 @@ Resources:
   Api:
     Type: AWS::Serverless::Function
     Properties:
+      # Not in Globals: `aws cloudformation package` ignores it there and uploads this whole folder.
+      CodeUri: ../.build/insight.zip
       Handler: insight.lambdas.api
       MemorySize: 1769      # one full vCPU, which the reranker needs
       Timeout: 29
@@ -136,6 +137,7 @@ Resources:
   Loader:
     Type: AWS::Serverless::Function
     Properties:
+      CodeUri: ../.build/insight.zip
       Handler: insight.lambdas.load
       MemorySize: 1769
       Timeout: 600
