@@ -55,6 +55,12 @@ def visible(row, who, superseded):
             and (superseded or not row["superseded"]))
 
 
+def words(path, who):
+    """Every word in the documents this person may read. Used to recognise names."""
+    text = " ".join(f"{r['title']} {r['section']} {r['text']}" for r in index(path).rows if visible(r, who, True))
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
+
+
 def terms(query):
     words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in STOP]
     return " OR ".join(f'"{w}"' for w in dict.fromkeys(words))

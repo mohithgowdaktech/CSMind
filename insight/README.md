@@ -103,7 +103,7 @@ insight/.venv/Scripts/python -m unittest discover -s insight/tests -t .
 
 ## Deploy to AWS
 
-This stack was first deployed to Sydney on 26 December 2026 and loaded all three sample batches. Asking questions through a signed-in session there has not been tested yet. It is separate from `csmind-hybrid`. The Groq key must exist in SSM at `/csmind/groq/api-key`.
+This stack was first deployed to Sydney on 26 December 2026 and loaded all three sample batches. A signed-in user has asked questions there with the live model. It is separate from `csmind-hybrid`. The Groq key must exist in SSM at `/csmind/groq/api-key`.
 
 ```powershell
 insight/.venv/Scripts/python -m insight.package

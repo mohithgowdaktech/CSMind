@@ -27,7 +27,7 @@ def ask(question, thread, who, path, version, memory, *, llm=None):
         "sql": [s for e in evidence if e["status"] == "ok" and e["kind"] != "document" for s in e["data"]["statements"]],
         "documents": sorted({e["data"]["doc_id"] for e in evidence if e["kind"] == "document" and e["status"] == "ok"}),
         "denied": [e["error"] for e in evidence if e["status"] == "denied"], "tokens": tokens, "ms": elapsed})
-    if state["status"] != "clarify":
+    if state["status"] not in ("clarify", "out_of_scope"):
         memory.remember(who.user, thread, {"question": question, "plan": state["plan"].model_dump(mode="json")})
     observability.log("insight_ask", run_id, status=state["status"], planned_by=state["planned_by"], written_by=state["written_by"],
                       drafts=state["drafts"], question_chars=len(question), evidence=len(evidence), ms=elapsed)
