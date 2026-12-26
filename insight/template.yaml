@@ -1,0 +1,230 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: CSMind Insight, a retail data intelligence platform (separate from csmind-hybrid)
+Parameters:
+  LLMBackend: {Type: String, Default: groq, AllowedValues: [groq, bedrock]}
+  GroqModel: {Type: String, Default: openai/gpt-oss-20b}
+  GroqKeyParameter: {Type: String, Default: /csmind/groq/api-key, AllowedPattern: '/[a-zA-Z0-9_./-]+'}
+  AlarmEmail: {Type: String, Default: '', AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'}
+Conditions:
+  UseGroq: !Equals [!Ref LLMBackend, groq]
+  HasEmail: !Not [!Equals [!Ref AlarmEmail, '']]
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]
+    CodeUri: ../.build/insight.zip
+    Tracing: Active
+    Environment:
+      Variables:
+        INSIGHT_BUCKET: !Sub '${AWS::StackName}-${AWS::AccountId}-data'
+        TOKENIZERS_PARALLELISM: 'false'
+Resources:
+  # Holds landing batches, snapshots and the pointer. Versioning protects the pointer.
+  Data:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      # A fixed name avoids a circular reference between the bucket notification and the function.
+      BucketName: !Sub '${AWS::StackName}-${AWS::AccountId}-data'
+      VersioningConfiguration: {Status: Enabled}
+      BucketEncryption: {ServerSideEncryptionConfiguration: [{ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}]}
+      PublicAccessBlockConfiguration: {BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true}
+      LifecycleConfiguration:
+        Rules:
+          - {Id: OldVersions, Status: Enabled, NoncurrentVersionExpiration: {NoncurrentDays: 30}, AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}}
+  DataPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Data
+      PolicyDocument:
+        Statement:
+          - {Effect: Deny, Principal: '*', Action: 's3:*', Resource: [!GetAtt Data.Arn, !Sub '${Data.Arn}/*'], Condition: {Bool: {'aws:SecureTransport': 'false'}}}
+  Memory:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: pk, AttributeType: S}, {AttributeName: sk, AttributeType: S}]
+      KeySchema: [{AttributeName: pk, KeyType: HASH}, {AttributeName: sk, KeyType: RANGE}]
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+      SSESpecification: {SSEEnabled: true}
+  AuditTrail:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: pk, AttributeType: S}, {AttributeName: sk, AttributeType: S}, {AttributeName: day, AttributeType: S}, {AttributeName: at, AttributeType: S}]
+      KeySchema: [{AttributeName: pk, KeyType: HASH}, {AttributeName: sk, KeyType: RANGE}]
+      GlobalSecondaryIndexes:
+        - IndexName: by-day
+          KeySchema: [{AttributeName: day, KeyType: HASH}, {AttributeName: at, KeyType: RANGE}]
+          Projection: {ProjectionType: ALL}
+      PointInTimeRecoverySpecification: {PointInTimeRecoveryEnabled: true}
+      SSESpecification: {SSEEnabled: true}
+  Pool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig: {AllowAdminCreateUserOnly: true}
+      Policies: {PasswordPolicy: {MinimumLength: 12, RequireLowercase: true, RequireUppercase: true, RequireNumbers: true}}
+  PoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref Pool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      IdTokenValidity: 60
+      TokenValidityUnits: {IdToken: minutes}
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+  ExecutiveGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {UserPoolId: !Ref Pool, GroupName: executive}}
+  AnalystGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {UserPoolId: !Ref Pool, GroupName: analyst}}
+  AuditorGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {UserPoolId: !Ref Pool, GroupName: auditor}}
+  NorthGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {UserPoolId: !Ref Pool, GroupName: manager-north}}
+  SouthGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {UserPoolId: !Ref Pool, GroupName: manager-south}}
+  EastGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {UserPoolId: !Ref Pool, GroupName: manager-east}}
+  WestGroup: {Type: AWS::Cognito::UserPoolGroup, Properties: {UserPoolId: !Ref Pool, GroupName: manager-west}}
+  Gateway:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      DefaultRouteSettings: {ThrottlingBurstLimit: 10, ThrottlingRateLimit: 5}
+      AccessLogSettings:
+        DestinationArn: !GetAtt AccessLogs.Arn
+        Format: '{"requestId":"$context.requestId","routeKey":"$context.routeKey","status":"$context.status","responseLatency":"$context.responseLatency","authorizerError":"$context.authorizer.error"}'
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            IdentitySource: '$request.header.Authorization'
+            JwtConfiguration: {issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${Pool}', audience: [!Ref PoolClient]}
+  Api:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: insight.lambdas.api
+      MemorySize: 1769      # one full vCPU, which the reranker needs
+      Timeout: 29
+      Environment:
+        Variables:
+          INSIGHT_MEMORY_TABLE: !Ref Memory
+          INSIGHT_AUDIT_TABLE: !Ref AuditTrail
+          COGNITO_USER_POOL_ID: !Ref Pool
+          COGNITO_CLIENT_ID: !Ref PoolClient
+          LLM_BACKEND: !Ref LLMBackend
+          GROQ_MODEL: !Ref GroqModel
+          GROQ_KEY_PARAMETER: !Ref GroqKeyParameter
+          BEDROCK_MODEL_ARN: !Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0'
+      Events:
+        Home: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /, Method: GET, Auth: {Authorizer: NONE}}}
+        Assets: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: '/assets/{file}', Method: GET, Auth: {Authorizer: NONE}}}
+        Config: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /config, Method: GET, Auth: {Authorizer: NONE}}}
+        Health: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /health, Method: GET, Auth: {Authorizer: NONE}}}
+        Read: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: '/v1/{path}', Method: GET}}
+        Ask: {Type: HttpApi, Properties: {ApiId: !Ref Gateway, Path: /v1/ask, Method: POST}}
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: 's3:GetObject', Resource: [!Sub '${Data.Arn}/current.json', !Sub '${Data.Arn}/snapshots/*']}
+            - {Effect: Allow, Action: ['dynamodb:Query', 'dynamodb:PutItem'], Resource: !GetAtt Memory.Arn}
+            # No DeleteItem or BatchWriteItem. Puts are conditional, so the API can only extend a chain.
+            - {Effect: Allow, Action: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query', 'dynamodb:Scan'], Resource: [!GetAtt AuditTrail.Arn, !Sub '${AuditTrail.Arn}/index/by-day']}
+            - !If
+              - UseGroq
+              - {Effect: Allow, Action: 'ssm:GetParameter', Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${GroqKeyParameter}'}
+              - {Effect: Allow, Action: 'bedrock:InvokeModel', Resource: [!Sub 'arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/apac.amazon.nova-lite-v1:0', !Sub 'arn:${AWS::Partition}:bedrock:*::foundation-model/amazon.nova-lite-v1:0']}
+  Loader:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: insight.lambdas.load
+      MemorySize: 1769
+      Timeout: 600
+      EphemeralStorage: {Size: 2048}
+      Events:
+        Arrived:
+          Type: S3
+          Properties:
+            Bucket: !Ref Data
+            Events: s3:ObjectCreated:*
+            # Upload the manifest last. It marks a batch as complete.
+            Filter: {S3Key: {Rules: [{Name: prefix, Value: landing/}, {Name: suffix, Value: manifest.json}]}}
+        Daily: {Type: Schedule, Properties: {Schedule: 'cron(0 18 * * ? *)', Description: Picks up any batch whose event was missed}}
+      EventInvokeConfig:
+        MaximumRetryAttempts: 2
+        DestinationConfig: {OnFailure: {Type: SNS, Destination: !Ref Alarms}}
+      Policies:
+        - Statement:
+            - {Effect: Allow, Action: 's3:ListBucket', Resource: !Sub 'arn:${AWS::Partition}:s3:::${AWS::StackName}-${AWS::AccountId}-data'}
+            - {Effect: Allow, Action: 's3:GetObject', Resource: !Sub 'arn:${AWS::Partition}:s3:::${AWS::StackName}-${AWS::AccountId}-data/*'}
+            - Effect: Allow
+              Action: 's3:PutObject'
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:s3:::${AWS::StackName}-${AWS::AccountId}-data/snapshots/*'
+                - !Sub 'arn:${AWS::Partition}:s3:::${AWS::StackName}-${AWS::AccountId}-data/current.json'
+  AccessLogs: {Type: AWS::Logs::LogGroup, Properties: {RetentionInDays: 30}}
+  ApiLogs: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: !Sub '/aws/lambda/${Api}', RetentionInDays: 30}}
+  LoaderLogs: {Type: AWS::Logs::LogGroup, Properties: {LogGroupName: !Sub '/aws/lambda/${Loader}', RetentionInDays: 30}}
+  Alarms: {Type: AWS::SNS::Topic, Properties: {DisplayName: CSMind Insight alarms}}
+  AlarmSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasEmail
+    Properties: {TopicArn: !Ref Alarms, Protocol: email, Endpoint: !Ref AlarmEmail}
+  ApiErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A question failed with an unhandled error
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions: [{Name: ApiId, Value: !Ref Gateway}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alarms]
+  SlowAnswers:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The slowest 5% of answers are close to the gateway timeout
+      Namespace: CSMind/Hybrid
+      MetricName: InsightLatency
+      ExtendedStatistic: p95
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 20000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alarms]
+  DegradedAnswers:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Most answers fell back to the rules or the template, so the model provider is probably failing
+      Namespace: CSMind/Hybrid
+      MetricName: InsightDegraded
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 0.5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alarms]
+  LoadFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A batch was rejected or the loader failed. Readers still have the previous snapshot
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{Name: FunctionName, Value: !Ref Loader}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alarms]
+Outputs:
+  Url: {Value: !GetAtt Gateway.ApiEndpoint}
+  DataBucket: {Value: !Ref Data}
+  UserPoolId: {Value: !Ref Pool}
+  UserPoolClientId: {Value: !Ref PoolClient}

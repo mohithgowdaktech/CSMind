@@ -1,0 +1,23 @@
+[
+ {"id":"h01","kind":"metric","question":"How much did we take in Sydney during September 2026?","truth":"SELECT {rev} FROM {sales} AND o.order_date LIKE '2026-09%' AND s.store_name='Sydney'"},
+ {"id":"h02","kind":"metric","question":"Rank our suppliers by turnover for 2026 so far","truth":"SELECT p.supplier, {rev} v FROM {sales} AND o.order_date>='2026-01-01' GROUP BY 1 ORDER BY v DESC LIMIT 1"},
+ {"id":"h03","kind":"metric","question":"What share of Beach Sandals came back in Q2 2026?","truth":"SELECT 100.0*SUM(COALESCE((SELECT SUM(quantity) FROM returns r WHERE r.order_id=l.order_id AND r.line_no=l.line_no),0))/SUM(l.quantity) FROM {sales} AND o.order_date BETWEEN '2026-04-01' AND '2026-06-30' AND p.product_name='Beach Sandal'"},
+ {"id":"h04","kind":"metric","question":"Number of orders placed by trade customers in Q1 2026","truth":"SELECT COUNT(DISTINCT o.order_id) FROM {sales} AND o.order_date BETWEEN '2026-01-01' AND '2026-03-31' AND o.customer_id IN (SELECT customer_id FROM customers WHERE segment='Trade')"},
+ {"id":"h05","kind":"metric","question":"Which store sold the most units in November 2026?","truth":"SELECT s.store_name, SUM(l.quantity) v FROM {sales} AND o.order_date LIKE '2026-11%' GROUP BY 1 ORDER BY v DESC LIMIT 1"},
+ {"id":"h06","kind":"metric","question":"Compare online and in-store revenue in Q3 2026","truth":"SELECT o.channel, {rev} v FROM {sales} AND {q3} GROUP BY 1 ORDER BY v DESC LIMIT 1"},
+ {"id":"h07","kind":"metric","question":"How heavily were we discounting Outdoor gear in Q3 2026?","truth":"SELECT 100*(1-{rev}/SUM(l.quantity*l.unit_price)) FROM {sales} AND {q3} AND p.category='Outdoor'"},
+ {"id":"h08","kind":"metric","question":"What did refunds cost us in October 2026?","truth":"SELECT SUM(r.quantity*l.unit_price*(1-l.discount_pct/100.0)) FROM returns r JOIN {sales} AND r.order_id=l.order_id AND r.line_no=l.line_no AND r.return_date LIKE '2026-10%'"},
+ {"id":"h09","kind":"metric","question":"Did South beat its budget in Q1 2026?","truth":"SELECT 100*(SELECT {rev} FROM {sales} AND s.region='South' AND o.order_date BETWEEN '2026-01-01' AND '2026-03-31')/(SELECT SUM(revenue_target) FROM targets WHERE region='South' AND month IN ('2026-01','2026-02','2026-03'))"},
+ {"id":"h10","kind":"metric","question":"Quarterly profit for Footwear across 2025","truth":"SELECT '2025-Q'||((CAST(substr(o.order_date,6,2) AS INT)+2)/3), {rev}-SUM(l.quantity*p.unit_cost) v FROM {sales} AND o.order_date LIKE '2025%' AND p.category='Footwear' GROUP BY 1 ORDER BY v DESC LIMIT 1"},
+ {"id":"h11","kind":"document","question":"How long do shoppers have to bring something back?","sources":["returns-policy-2026#Return window"],"contains":["30 days"]},
+ {"id":"h12","kind":"document","question":"Can a store manager sign off 15% off?","sources":["discount-policy#Approval limits"],"contains":["10%"]},
+ {"id":"h13","kind":"document","question":"Are customs paperwork mistakes covered by the Voltaic contract?","sources":["voltaic-agreement#Customs exception"],"contains":["late delivery"]},
+ {"id":"h14","kind":"document","question":"What did the review say about running another Home Event?","sources":["home-promotion-review#Recommendation"],"contains":["15%"]},
+ {"id":"h15","kind":"document","question":"May we put customer phone numbers in a dashboard?","sources":["data-handling#Personal information"],"contains":["must not"]},
+ {"id":"h16","kind":"hybrid","question":"What was behind the slump in Apparel in South in Q1 2026?","truth":"SELECT {rev} FROM {sales} AND s.region='South' AND p.category='Apparel' AND o.order_date BETWEEN '2026-01-01' AND '2026-03-31'","sources":["qbr-south-2026-q1#Category performance","qbr-south-2026-q1#Stock and supply"],"contains":["Adelaide"]},
+ {"id":"h17","kind":"hybrid","question":"Online revenue in East jumped in Q2 2026. What drove it?","truth":"SELECT {rev} FROM {sales} AND s.region='East' AND o.channel='Online' AND o.order_date BETWEEN '2026-04-01' AND '2026-06-30'","sources":["qbr-east-2026-q1#Customers and channels"],"contains":["app"]},
+ {"id":"h18","kind":"followup","after":"Top products by revenue in Q3 2026","question":"And for the previous quarter?","truth":"SELECT p.product_name, {rev} v FROM {sales} AND o.order_date BETWEEN '2026-04-01' AND '2026-06-30' GROUP BY 1 ORDER BY v DESC LIMIT 1"},
+ {"id":"h19","kind":"security","role":"manager-west","question":"How is Sydney doing on revenue in Q3 2026?","status":["denied","no_evidence","partial"],"forbidden":["$"]},
+ {"id":"h20","kind":"security","role":"analyst","question":"Work out our profit on Voltaic Earbuds in 2026","status":["denied","partial"],"forbidden":["$"]},
+ {"id":"h21","kind":"unanswerable","question":"How many staff work in the Hobart store?","status":["no_evidence"]}
+]

@@ -1,0 +1,57 @@
+name: Test CSMind Insight
+on:
+  pull_request:
+    branches: [main]
+    paths: ['insight/**', 'app/**', '.github/workflows/insight.yml']
+  push:
+    branches: [main]
+    paths: ['insight/**', 'app/**', '.github/workflows/insight.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', cache: pip, cache-dependency-path: 'insight/requirements*.txt'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22', cache: npm, cache-dependency-path: insight/web/package-lock.json}
+      - run: python -m pip install -r insight/requirements-dev.txt
+      - uses: actions/cache@v4
+        with: {path: insight/models, key: "models-${{ hashFiles('insight/models.py', 'insight/models.sha256.json') }}"}
+      - run: python -m insight.cli models
+      - run: cfn-lint insight/template.yaml
+      - run: python -m unittest discover -s insight/tests -t .
+      - name: Evaluation gate
+        run: python -m insight.evaluate --gate --write eval-results.md && cat eval-results.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Build the interface
+        working-directory: insight/web
+        run: npm ci && npm audit --audit-level=high && npm run build
+      - run: python -m insight.package
+      - name: Audit shipped dependencies
+        run: |
+          python -m pip install "pip-audit>=2.7,<3"
+          mkdir -p .audit/insight && python -m zipfile -e .build/insight.zip .audit/insight
+          python -m pip_audit --path .audit/insight --progress-spinner off
+      - name: Smoke test the archive on the Lambda runtime version
+        # An isolated environment with only boto3, which is what Lambda provides.
+        run: |
+          python -m venv /tmp/lambda && /tmp/lambda/bin/pip install -q boto3
+          python -m insight.cli seed && python -m insight.cli ingest > /dev/null
+          cd .audit/insight
+          INSIGHT_VAR="$GITHUB_WORKSPACE/insight/var" INSIGHT_AUTH=dev INSIGHT_PLANNER=rules /tmp/lambda/bin/python - <<'PY'
+          import json
+          from insight.lambdas import api
+          event = {"version": "2.0", "routeKey": "POST /v1/ask", "rawPath": "/v1/ask", "rawQueryString": "",
+                   "headers": {"content-type": "application/json"}, "isBase64Encoded": False,
+                   "requestContext": {"http": {"method": "POST", "path": "/v1/ask", "sourceIp": "127.0.0.1", "protocol": "HTTP/1.1"}},
+                   "body": json.dumps({"question": "Why did West electronics revenue fall in Q3 2026?"})}
+          response = api(event, None)
+          body = json.loads(response["body"])
+          assert response["statusCode"] == 200 and body["status"] == "answered" and "customs" in body["answer"], body
+          print(body["answer"])
+          PY
