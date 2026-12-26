@@ -7,7 +7,7 @@ const ROLES = [['executive', 'Executive: all regions, with cost and margin'], ['
   ['manager-west', 'West manager: West only'], ['auditor', 'Auditor: adds the audit trail']]
 const SUGGESTIONS = ['Why did West electronics revenue fall in Q3 2026?', 'How did the October 2026 Home promotion affect margin?',
   'Which products had the highest return rate since May 2026?', 'Who must approve a discount above 20%?']
-const STATUS: Record<string, string> = { answered: 'Answered', partial: 'Partly answered', denied: 'Access refused', no_evidence: 'No evidence found', unverified: 'Not verified', clarify: 'Needs more detail' }
+const STATUS: Record<string, string> = { answered: 'Answered', partial: 'Partly answered', denied: 'Access refused', no_evidence: 'No evidence found', unverified: 'Not verified', clarify: 'Needs more detail', out_of_scope: 'Outside this data' }
 type Tab = 'Ask' | 'Overview' | 'Data quality' | 'Audit'
 
 function useLoad<T>(path: string, key: string) {
@@ -63,7 +63,7 @@ function SignIn({ config, done, error }: { config: Config; done: (who: string) =
     setBusy(false)
   }
   return <main className="centre"><form className="signin" onSubmit={submit}>
-    <h1>CSMind Insight</h1><p>Sign in to ask questions about sales and business documents.</p>
+    <h1>CSMind Insight</h1><p>Ask questions about a fictional retailer’s sales and business documents. All data is generated sample data.</p>
     <label>Email<input name="email" type="email" autoComplete="username" required /></label>
     <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
     {(problem || error) && <p className="error" role="alert">{problem || error}</p>}
@@ -87,6 +87,7 @@ function Ask({ me }: { me: Me }) {
   return <section className="ask">
     {!turns.length && <div className="intro">
       <h1>Ask about sales, stock, returns or policy</h1>
+      <p><strong>This is a demo. Harbour &amp; Pine is a fictional retailer and its data is generated, not live.</strong> Questions about real companies are out of scope.</p>
       <p>Answers combine sales data with business documents and show the evidence for each figure. You can see {me.scope}{me.finance ? ', including margin' : ''}. Data runs from {range(me.coverage)}.</p>
       <div className="suggestions">{SUGGESTIONS.map(s => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>
     </div>}
@@ -116,7 +117,7 @@ function Result({ answer, turn }: { answer: Answer; turn: number }) {
   return <>
     <p className={`status ${answer.status}`}>{STATUS[answer.status] ?? answer.status}</p>
     <div className="answer">{answer.answer.split('\n').map((line, n) => <p key={n}>{cite(line)}</p>)}</div>
-    {answer.evidence.length > 0 && <><h3>{answer.status === 'no_evidence' ? 'Closest passages, not used in the answer' : 'Evidence'}</h3><div className="evidence">{answer.evidence.map(item => <Card key={item.id} item={item} anchor={anchor(item.id)} />)}</div></>}
+    {answer.evidence.length > 0 && <><h3>{answer.status === 'no_evidence' ? 'Closest passages, not used in the answer' : answer.status === 'out_of_scope' ? 'Looked up, not used in the answer' : 'Evidence'}</h3><div className="evidence">{answer.evidence.map(item => <Card key={item.id} item={item} anchor={anchor(item.id)} />)}</div></>}
     <details className="run"><summary>How this was answered ({(answer.ms / 1000).toFixed(1)} s, {rules ? 'rules, no language model' : `${answer.tokens.input + answer.tokens.output} tokens`})</summary>
       <ol>{answer.trace.map((s, n) => <li key={n}><b>{s.step}</b> {s.task ?? ''} {s.by ? `by ${s.by}` : ''} {s.fallback ? `(fell back: ${s.fallback})` : ''} {s.status && s.status !== 'ok' ? s.status : ''} <span>{s.ms} ms</span></li>)}</ol>
       <p className="quiet">Data version {answer.snapshot}. Run {answer.run_id}.</p>

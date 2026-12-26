@@ -8,6 +8,7 @@ came back, and verify -> write when a number or citation is unsupported. After
 that the graph degrades to rules or the template instead of failing.
 """
 import operator
+import re
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as Late
@@ -104,7 +105,7 @@ def plan(state: State, runtime: Runtime[Context]):
             try:
                 text, used = ask_model(context, planner.INSTRUCTION, data, 900, json_object=True)
                 usage.append(used)
-                chosen = planner.usable(planner.parse(text))
+                chosen = planner.usable(planner.parse(text), known)
                 break
             except planner.PlanError as exc:
                 data["fix_this_error"] = str(exc)[:500]
@@ -116,9 +117,14 @@ def plan(state: State, runtime: Runtime[Context]):
             detail["fallback"] = "invalid plan twice"
     by = "model" if chosen else "rules"
     if not chosen:
-        chosen = planner.rules(state["question"], known, context.who, context.history)
+        names = [] if state["question"].isupper() else planner.strangers(state["question"], vocabulary(context))
+        chosen = planner.Plan(outside=names[0][:80]) if names else planner.rules(state["question"], known, context.who, context.history)
     return {"plan": chosen, "planned_by": by, "plans": state.get("plans", 0) + 1, "usage": usage, "evidence": refused,
             "trace": [step("Planner", started, by=by, tasks=len(chosen.metrics) + len(chosen.sql) + len(chosen.documents), **detail)]}
+
+
+def vocabulary(context):
+    return planner.vocabulary(semantic.catalogue(context.path, context.who), retrieval.words(context.path, context.who))
 
 
 def dispatch(state: State):
@@ -257,6 +263,9 @@ def write(state: State, runtime: Runtime[Context]):
     started, context, items = time.perf_counter(), runtime.context, state["final_evidence"]
     drafts, usage, detail = state.get("drafts", 0) + 1, [], {}
     clarification = state["plan"].clarification
+    if state["plan"].outside:
+        return {"answer": writer.OUTSIDE.format(name=state["plan"].outside), "written_by": state["planned_by"], "drafts": drafts, "status": "out_of_scope",
+                "trace": [step("Writer", started)]}
     if clarification and not items:
         return {"answer": clarification, "written_by": "model", "drafts": drafts, "status": "clarify", "trace": [step("Writer", started)]}
     text, by = None, "template"
@@ -272,10 +281,18 @@ def write(state: State, runtime: Runtime[Context]):
     return {"answer": text, "written_by": by, "drafts": drafts, "usage": usage, "trace": [step("Writer", started, by=by, **detail)]}
 
 
-def verify(state: State):
+def verify(state: State, runtime: Runtime[Context]):
     started = time.perf_counter()
+    if state.get("status") == "out_of_scope":
+        return {"problems": [], "trace": [step("Verifier", started, problems=0)]}
+    # Figures can be right and still belong to someone else, so names are checked too.
+    unknown = planner.strangers(writer.CITATION.sub("", state["answer"]), vocabulary(runtime.context)) if state["written_by"] == "model" and state.get("status") != "clarify" else []
+    asked = next((n for n in unknown if re.search(rf"\b{re.escape(n)}\b", state["question"], re.I)), None)
+    if asked:
+        return {"problems": [], "status": "out_of_scope", "answer": writer.OUTSIDE.format(name=asked),
+                "trace": [step("Verifier", started, problems=1, reasons=[f"No data about {asked}"])]}
     empty = state["written_by"] == "template" and state["answer"] == writer.NO_ANSWER
-    problems = [] if empty or state.get("status") == "clarify" else writer.verify(state["answer"], state["final_evidence"])
+    problems = [] if empty or state.get("status") == "clarify" else writer.verify(state["answer"], state["final_evidence"]) + [f"{n} is not named in any evidence" for n in unknown]
     statuses = {e["status"] for e in state["final_evidence"]}
     # Only "clarify" is final. Any other status belongs to an earlier, rejected draft.
     status = "clarify" if state.get("status") == "clarify" else ("no_evidence" if empty else "answered" if statuses == {"ok"} else "partial" if "ok" in statuses else "denied" if "denied" in statuses else "no_evidence")
