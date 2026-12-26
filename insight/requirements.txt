@@ -1,0 +1,11 @@
+# Runtime. boto3 is supplied by the Lambda runtime.
+fastapi>=0.115,<1
+langgraph>=1.0,<2
+numpy>=1.26,<3
+# Pinned: newer Linux wheels are larger and leave little room under Lambda's size limit.
+onnxruntime==1.20.1
+pydantic>=2.8,<3
+PyJWT[crypto]>=2.8,<3
+pypdf==7.2.0
+tokenizers>=0.21,<1
+mangum>=0.19,<1
