@@ -33,7 +33,7 @@ jobs:
             exit 1
           fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: trial-${{ github.sha }}
           run-id: ${{ steps.build.outputs.run_id }}
