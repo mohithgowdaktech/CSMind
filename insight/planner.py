@@ -27,6 +27,7 @@ class Plan(BaseModel):
     documents: list[str] = Field(default_factory=list, max_length=3)
     sql: list[SqlQuery] = Field(default_factory=list, max_length=1)
     clarification: str | None = Field(default=None, max_length=300)
+    outside: str | None = Field(default=None, max_length=80)
 
     @field_validator("metrics", "documents", "sql", mode="before")
     @classmethod
@@ -39,13 +40,17 @@ class PlanError(ValueError):
     """The plan was not usable. The message goes back to the model."""
 
 
+COMPANY = "Harbour & Pine"
 INSTRUCTION = """You are the planning agent of a retail analytics platform. Turn the question into a JSON plan. Do not answer it.
+All data belongs to one retailer, Harbour & Pine. There is no data about any other company, share price or market.
 Return one JSON object with these keys:
 "metrics": a list of up to 3 objects {"metrics": [names], "dimensions": [0-2 names], "filters": {dimension: [values]}, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD", "compare": "none"|"previous_period"|"previous_year", "sort": "desc"|"asc"|"largest_change", "limit": 1-100}
 "documents": a list of up to 3 short search queries for policies, reviews, incidents and contracts
 "sql": a list, normally []. Only when the metrics cannot express the question, it holds one object {"purpose": text, "sql": one SQLite SELECT}
 "clarification": a question for the user, only when nothing can be planned; otherwise null
+"outside": null, or the name of another company or market whose own results the question asks about. Then leave every list empty. Suppliers, products and stores in the catalogue are not outside, and neither are partners named in our contracts or reviews
 Rules:
+- Never answer a question about another company with Harbour & Pine figures.
 - Use only metric names, dimensions and filter values in the supplied catalogue. Dates must lie inside the data coverage. "Latest" and "last" are relative to the end of the coverage.
 - Set the period with start and end. Never filter on month or quarter.
 - With a comparison, sort orders groups by their change: "asc" puts the biggest falls first, "desc" the biggest rises.
@@ -78,7 +83,12 @@ def parse(text):
         raise PlanError("The reply was not one JSON object") from exc
 
 
-def usable(plan):
+def usable(plan, known):
+    if plan.outside:
+        ours = {COMPANY.lower()} | {v.lower() for values in known["values"].values() for v in values}
+        if plan.outside.lower() in ours:
+            raise PlanError(f"{plan.outside} is in the catalogue, so it is not outside")
+        return Plan(outside=plan.outside)
     if not (plan.metrics or plan.documents or plan.sql or plan.clarification):
         raise PlanError("The plan is empty")
     for query in plan.sql:
@@ -192,6 +202,35 @@ def breakdown(text):
                 (name in semantic.TIME and re.search(rf"\b({words.split('|')[-1]}|{name} by {name}|trend)\b", text) and (name == "month" or "quarterly" in text)):
             found.append(name)
     return found
+
+
+CONTRACTIONS = set("what who it that there here how let where when he she today yesterday tomorrow year month quarter week".split())
+ACRONYMS = {"aov", "yoy", "ytd", "kpi", "gst", "aud", "faq", "i"}
+
+
+def vocabulary(known, words):
+    """Words that belong to this business: document text, catalogue values and metric names."""
+    named = [v for values in known["values"].values() for v in values] + [semantic.metric(n).label for n in semantic.NAMES] + [COMPANY]
+    return words | set(re.findall(r"[a-z0-9]+", " ".join(named).lower())) | set(MONTHS) | ACRONYMS
+
+
+def strangers(text, vocabulary):
+    """Names in the text that this business has no record of, such as another company.
+
+    A name is a possessive, an acronym, or a capitalised word that does not
+    start a sentence. It is a heuristic: a lower-case "sap" is not caught here.
+    """
+    found, known = [], vocabulary | CONTRACTIONS
+    for match in re.finditer(r"[A-Za-z][A-Za-z0-9]*(?P<own>['\u2019]s\b)?", text):
+        if re.match(r"-\w*\d", text[match.end():]):      # a code such as TF-26B
+            continue
+        own = match["own"]
+        name = match[0].removesuffix(own or "")
+        starts = not re.search(r"[\w,;)%\]]\s*[\"(]?$", text[:match.start()])
+        acronym = len(name) > 1 and name.isupper()
+        if (own or acronym or name[0].isupper() and not starts) and not {name.lower(), name.lower().removesuffix("s"), name.lower() + "s"} & known and not re.fullmatch(r"[QMDS]\d+|.", name):
+            found.append(name)
+    return list(dict.fromkeys(found))
 
 
 def rules(question, known, who, history=()):

@@ -112,9 +112,13 @@ class PlannerTest(unittest.TestCase):
         second = self.plan("What about the North?", [{"question": "", "plan": first.model_dump(mode="json")}]).metrics[0]
         self.assertEqual((second.metrics, second.filters, second.start), (["return_rate"], {"region": ["North"]}, date(2026, 4, 1)))
 
+    def test_strangers_are_names_the_business_does_not_use(self):
+        known = {"beach", "sandal", "west", "voltaic"}
+        self.assertEqual(planner.strangers("Did Beach Sandals in the West beat Apple's? TF-26B, Q3", known), ["Apple"])
+
     def test_model_output_must_match_the_schema(self):
         for text in ("no json", '{"metrics": [{"metrics": ["profit"]}]}', '{"tool": "shell"}'):
             with self.subTest(text), self.assertRaises(planner.PlanError):
                 planner.parse(text)
         with self.assertRaises(planner.PlanError):
-            planner.usable(planner.parse('{"sql": [{"purpose": "x", "sql": "DELETE FROM sales"}]}'))
+            planner.usable(planner.parse('{"sql": [{"purpose": "x", "sql": "DELETE FROM sales"}]}'), {"values": {}})

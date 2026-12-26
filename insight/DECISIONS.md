@@ -18,7 +18,9 @@ Document permissions are applied *before* ranking. Filtering afterwards would le
 
 [`writer.py`](writer.py) extracts each figure and requires the cited evidence to contain it, to the precision shown. It also rejects "rose" when the cited data only fell. One failure goes back to the model with the reason. A second is replaced by a template built from the evidence.
 
-*Limit:* it checks figures and directions, not reasoning. A true number used in a misleading sentence can pass.
+The first live user asked for SAP's quarterly results and was given the sample retailer's figures under SAP's name: every number was right, and the owner was wrong. The planner can now mark a question as being about another company, the verifier rejects names that no document or catalogue entry contains, and the rules check the question the same way.
+
+*Limit:* it checks figures, directions and names, not reasoning. A true number used in a misleading sentence can pass. The name check is a heuristic: without a model, a lower-case company name can be missed.
 
 ## 4. Two searches, because the first cannot know the cause
 

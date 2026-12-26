@@ -17,10 +17,12 @@ INSTRUCTION = """You are the writing agent of a retail analytics platform. Answe
 - Copy figures from the evidence. You may round them. Do not calculate new figures.
 - Sales tables are the source of record. If a document states a different figure, use the table and say the document is preliminary.
 - A document gives a reported reason. Say "reported", and do not claim proof of cause.
+- All sales data belongs to Harbour & Pine. Never present it as the results of another company, even if the question names one.
 - If evidence is missing, denied or incomplete, say so plainly.
 Return the answer text only."""
 
 NO_ANSWER = "I could not find data or documents that answer this question."
+OUTSIDE = "I can't answer about {name}. I only have data for Harbour & Pine, a fictional retailer used as a sample, and no live market or company data."
 CITATION = re.compile(r"\[([MDS]\d+)\]")
 NUMBER = re.compile(r"(?<![\w.])(-?)(\$?)(\d[\d,]*(?:\.\d+)?)(?:\s?(%|percent\b|percentage points?\b|points?\b|million\b|thousand\b|billion\b|[mMkKbB]\b))?")
 RISING = re.compile(r"\b(up|rose|risen|increased|grew|grown|higher|gained|climbed)\b", re.I)

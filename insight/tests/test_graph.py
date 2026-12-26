@@ -45,6 +45,28 @@ class GraphTest(unittest.TestCase):
                 result, _ = self.ask(replies=[{**PLAN, **shape}, "Revenue was $63,218 [M1]."])
                 self.assertEqual(result["mode"]["planner"], "model")
 
+    def test_another_company_is_never_given_our_figures(self):
+        ours = {**PLAN, "metrics": [{**PLAN["metrics"][0], "filters": {}}]}
+        cases = {"planner says so": [{"metrics": [], "documents": [], "sql": [], "outside": "SAP"}],
+                 "planner misses it": [ours, "SAP\u2019s Q3 2026 revenue was $1.31 million [M1]."],
+                 "possessive in lower case": [ours, "Revenue for sap's third quarter was $1.31 million [M1]."]}
+        for name, replies in cases.items():
+            with self.subTest(name):
+                result, _ = self.ask("what was sap last q3 quarter results", replies=replies)
+                self.assertEqual(result["status"], "out_of_scope")
+                self.assertNotIn("$", result["answer"])
+
+    def test_rules_refuse_another_company(self):
+        for question in ("What was Apple's revenue in Q3 2026?", "How did sales at Woolworths change?", "What was SAP revenue in Q3 2026?"):
+            with self.subTest(question):
+                self.assertEqual(self.ask(question)[0]["status"], "out_of_scope")
+
+    def test_our_own_names_are_not_strangers(self):
+        inside = {**PLAN, "outside": "Voltaic"}
+        result, calls = self.ask("How did Voltaic do?", replies=[inside, PLAN, "Harbour & Pine's West Electronics revenue was $63,218 in Q3 2026 [M1]."])
+        self.assertIn("in the catalogue", calls[1][1]["fix_this_error"])
+        self.assertEqual((result["status"], result["mode"]["writer"]), ("answered", "model"))
+
     def test_status_comes_from_the_final_draft(self):
         plan = {"metrics": [], "documents": ["staff numbers in stores"], "sql": [], "clarification": None}
         with patch.object(writer, "template", return_value=writer.NO_ANSWER):
